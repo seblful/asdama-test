@@ -20,12 +20,17 @@ from transformers import (
     AutoModelForZeroShotObjectDetection,
     AutoProcessor,
 )
+from transformers.utils import logging as transformers_logging
 
 from asdama_test.images import load_image, pad_to_square
 from asdama_test.logging import get_logger
 from asdama_test.settings import ModelSettings
 
 log = get_logger(__name__)
+
+# Weight-loading bars and SigLIP 2's harmless token-id warnings would bury the answer.
+transformers_logging.set_verbosity_error()
+transformers_logging.disable_progress_bar()
 
 Views = Literal["full", "crops", "both"]
 Box = tuple[int, int, int, int]
