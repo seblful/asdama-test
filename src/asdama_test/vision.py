@@ -25,6 +25,7 @@ from asdama_test.images import load_image, pad_to_square
 from asdama_test.settings import ModelSettings
 
 Views = Literal["full", "crops", "both"]
+Box = tuple[int, int, int, int]
 
 _BATCH: Final = 16
 
@@ -115,8 +116,8 @@ class Cropper:
         )
 
     @torch.inference_mode()
-    def crops(self, image: Image.Image) -> list[Image.Image]:
-        """Return the detected toys, most confident first."""
+    def boxes(self, image: Image.Image) -> list[Box]:
+        """Return the boxes worth cropping, most confident first."""
         inputs = self._processor(images=image, text=self._prompt, return_tensors="pt")
         inputs = inputs.to(self._device)
         detection = self._processor.post_process_grounded_object_detection(
@@ -127,15 +128,15 @@ class Cropper:
             target_sizes=[(image.height, image.width)],
         )[0]
         order = detection["scores"].argsort(descending=True).tolist()
-        boxes = [detection["boxes"][i].tolist() for i in order]
-        return [image.crop(box) for box in _useful_boxes(boxes, image.size)][
-            : self._max_crops
-        ]
+        raw = [detection["boxes"][i].tolist() for i in order]
+        return list(_useful_boxes(raw, image.size))[: self._max_crops]
+
+    def crops(self, image: Image.Image) -> list[Image.Image]:
+        """Return the detected toys, most confident first."""
+        return [image.crop(box) for box in self.boxes(image)]
 
 
-def _useful_boxes(
-    boxes: list[list[float]], size: tuple[int, int]
-) -> Iterator[tuple[int, int, int, int]]:
+def _useful_boxes(boxes: list[list[float]], size: tuple[int, int]) -> Iterator[Box]:
     """Yield boxes worth cropping, padded a little to keep the toy's outline.
 
     A box covering most of the photo adds nothing over the full view, and a tiny one
