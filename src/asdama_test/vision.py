@@ -1,0 +1,216 @@
+"""Turn photos into embedding vectors: find the toy, then embed each view of it.
+
+Catalog photos are infographics (banners, logos, a series-wide template) and review
+photos show the toy in a hand, a bag or a box. Cropping the toy with a zero-shot
+detector removes most of that; the whole photo is embedded as well, as a fallback for
+photos the detector misreads, and a card scores its best-matching view.
+"""
+
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, Literal, Protocol
+
+import numpy as np
+import torch
+from PIL import Image
+from transformers import (
+    AutoImageProcessor,
+    AutoModel,
+    AutoModelForZeroShotObjectDetection,
+    AutoProcessor,
+)
+
+from asdama_test.images import load_image, pad_to_square
+from asdama_test.settings import ModelSettings
+
+Views = Literal["full", "crops", "both"]
+
+_BATCH: Final = 16
+
+
+def resolve_device(device: str) -> str:
+    """Map `auto` to CUDA when it is available, else to the CPU."""
+    if device != "auto":
+        return device
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def _batches[T](items: Sequence[T], size: int) -> Iterator[Sequence[T]]:
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
+
+
+class ImageEmbedder(Protocol):
+    """Anything that turns images into unit-length vectors."""
+
+    model_name: str
+
+    def embed(self, images: Sequence[Image.Image]) -> np.ndarray:
+        """Return one L2-normalized float32 row per image."""
+        ...
+
+
+class ToyDetector(Protocol):
+    """Anything that cuts the toys out of a photo."""
+
+    def crops(self, image: Image.Image) -> list[Image.Image]:
+        """Return the detected toys, most confident first."""
+        ...
+
+
+class Embedder:
+    """Embed images with a Hugging Face vision backbone into unit-length vectors."""
+
+    def __init__(self, model_name: str, device: str) -> None:
+        self.model_name = model_name
+        self._device = resolve_device(device)
+        self._processor = AutoImageProcessor.from_pretrained(model_name)
+        self._model = AutoModel.from_pretrained(model_name).eval().to(self._device)
+
+    @torch.inference_mode()
+    def embed(self, images: Sequence[Image.Image]) -> np.ndarray:
+        """Return one L2-normalized float32 row per image."""
+        rows = []
+        for batch in _batches(images, _BATCH):
+            inputs = self._processor(
+                images=[pad_to_square(image) for image in batch], return_tensors="pt"
+            )
+            pixels = inputs["pixel_values"].to(self._device)
+            # Contrastive models (SigLIP, CLIP) expose their image tower this way;
+            # self-supervised ones (DINOv2) return the CLS token as pooler_output.
+            if hasattr(self._model, "get_image_features"):
+                features = self._model.get_image_features(
+                    pixel_values=pixels
+                ).pooler_output
+            else:
+                features = self._model(pixel_values=pixels).pooler_output
+            rows.append(
+                torch.nn.functional.normalize(features.float(), dim=-1).cpu().numpy()
+            )
+        return np.concatenate(rows) if rows else np.zeros((0, 0), np.float32)
+
+
+class Cropper:
+    """Find the toys in a photo with a zero-shot detector and cut them out."""
+
+    def __init__(
+        self,
+        model_name: str,
+        prompt: str,
+        device: str,
+        *,
+        threshold: float = 0.3,
+        max_crops: int = 3,
+    ) -> None:
+        self._device = resolve_device(device)
+        self._prompt = prompt
+        self._threshold = threshold
+        self._max_crops = max_crops
+        self._processor = AutoProcessor.from_pretrained(model_name)
+        self._model = (
+            AutoModelForZeroShotObjectDetection.from_pretrained(model_name)
+            .eval()
+            .to(self._device)
+        )
+
+    @torch.inference_mode()
+    def crops(self, image: Image.Image) -> list[Image.Image]:
+        """Return the detected toys, most confident first."""
+        inputs = self._processor(images=image, text=self._prompt, return_tensors="pt")
+        inputs = inputs.to(self._device)
+        detection = self._processor.post_process_grounded_object_detection(
+            self._model(**inputs),
+            inputs["input_ids"],
+            threshold=self._threshold,
+            text_threshold=self._threshold,
+            target_sizes=[(image.height, image.width)],
+        )[0]
+        order = detection["scores"].argsort(descending=True).tolist()
+        boxes = [detection["boxes"][i].tolist() for i in order]
+        return [image.crop(box) for box in _useful_boxes(boxes, image.size)][
+            : self._max_crops
+        ]
+
+
+def _useful_boxes(
+    boxes: list[list[float]], size: tuple[int, int]
+) -> Iterator[tuple[int, int, int, int]]:
+    """Yield boxes worth cropping, padded a little to keep the toy's outline.
+
+    A box covering most of the photo adds nothing over the full view, and a tiny one
+    is a detail (a logo, a hand) rather than the toy.
+    """
+    width, height = size
+    for x0, y0, x1, y1 in boxes:
+        share = (x1 - x0) * (y1 - y0) / (width * height)
+        if not 0.02 <= share <= 0.9:
+            continue
+        pad_x, pad_y = 0.08 * (x1 - x0), 0.08 * (y1 - y0)
+        yield (
+            int(max(0, x0 - pad_x)),
+            int(max(0, y0 - pad_y)),
+            int(min(width, x1 + pad_x)),
+            int(min(height, y1 + pad_y)),
+        )
+
+
+@dataclass(frozen=True)
+class EncodedPhotos:
+    """Vectors of several photos, each row tagged with the photo it came from."""
+
+    vectors: np.ndarray
+    owners: np.ndarray
+
+
+class PhotoEncoder:
+    """Embed photos as views: the whole photo, the detected toys, or both."""
+
+    def __init__(
+        self,
+        embedder: ImageEmbedder,
+        cropper: ToyDetector | None,
+        views: Views = "both",
+    ) -> None:
+        self.embedder = embedder
+        self._cropper = cropper
+        self._views = views
+
+    def views(self, image: Image.Image) -> list[Image.Image]:
+        """Return the images that stand for one photo."""
+        crops = self._cropper.crops(image) if self._cropper else []
+        if self._views == "full" or not crops:
+            return [image]
+        return crops if self._views == "crops" else [image, *crops]
+
+    def encode(self, paths: Sequence[Path]) -> EncodedPhotos:
+        """Embed every view of every photo, a batch of photos at a time."""
+        vectors: list[np.ndarray] = []
+        owners: list[int] = []
+        for start in range(0, len(paths), _BATCH):
+            images: list[Image.Image] = []
+            for owner, path in enumerate(paths[start : start + _BATCH], start):
+                views = self.views(load_image(path))
+                images.extend(views)
+                owners.extend([owner] * len(views))
+            vectors.append(self.embedder.embed(images))
+        stacked = np.concatenate(vectors) if vectors else np.zeros((0, 0), np.float32)
+        return EncodedPhotos(stacked, np.asarray(owners, dtype=np.int64))
+
+
+def encoder_from_settings(
+    settings: ModelSettings, views: Views = "both"
+) -> PhotoEncoder:
+    """Load the models the settings name.
+
+    Args:
+        settings: Which embedder and detector to load, and on which device.
+        views: Which views of a photo to embed.
+    """
+    embedder = Embedder(settings.embedder, settings.device)
+    cropper = (
+        Cropper(settings.detector, settings.detector_prompt, settings.device)
+        if settings.detector
+        else None
+    )
+    return PhotoEncoder(embedder, cropper, views)
