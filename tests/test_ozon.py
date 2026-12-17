@@ -8,7 +8,17 @@ from pathlib import Path
 import httpx
 import pytest
 
-from asdama_test.ozon import OzonLayout, collect_ozon, read_export, resized
+from asdama_test.dataset import write_jsonl
+from asdama_test.ozon import (
+    OzonLayout,
+    OzonProduct,
+    OzonReview,
+    collect_ozon,
+    label_sheets,
+    read_export,
+    resized,
+)
+from tests.fakes import save_photo
 
 TOY = ["Детские товары", "Игрушки и игры", "Фигурки и аксессуары"]
 SHIRT = ["Одежда", "Футболки"]
@@ -98,3 +108,39 @@ def test_collect_downloads_every_photo_once(layout: OzonLayout) -> None:
     assert layout.products.exists()
     assert layout.reviews.exists()
     assert len(requested) == first_run
+
+
+def test_label_sheets_number_every_photo_with_a_product(tmp_path: Path) -> None:
+    """Photos fill sheets in order; a product without photos cannot be compared."""
+    layout = OzonLayout(tmp_path)
+    products, reviews = [], []
+    for sku in (1, 2):
+        products.append(OzonProduct.model_validate(product(sku, TOY, images=1)))
+        reviews.append(
+            OzonReview(
+                uuid=f"r{sku}",
+                sku=sku,
+                score=5,
+                published=datetime(2026, 12, 1, tzinfo=UTC),
+                comment="",
+                positive="",
+                negative="",
+                photos=("first.jpeg", "second.jpeg"),
+            )
+        )
+    write_jsonl(layout.products, products)
+    write_jsonl(layout.reviews, reviews)
+    save_photo(layout.product_photo(1, 1), (255, 0, 0))
+    for uuid in ("r1", "r2"):
+        for i in range(2):
+            save_photo(layout.review_photo(uuid, i), (0, 0, 255))
+
+    tiles = label_sheets(layout, rows=1)
+
+    assert [(t.tile, t.sheet, t.sku) for t in tiles] == [
+        (1, "001.jpg", 1),
+        (2, "002.jpg", 1),
+    ]
+    assert tiles[0].photo == "media/review_photos/r1/0.webp"
+    assert (layout.sheets / "002.jpg").exists()
+    assert (layout.sheets / "tiles.jsonl").exists()

@@ -11,20 +11,27 @@ Ozon's pages sit behind antibot protection and are exported in the browser
 import asyncio
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 import httpx
 
 from asdama_test.collect import Downloader, http_client
-from asdama_test.dataset import Record, write_jsonl
+from asdama_test.dataset import Record, read_jsonl, write_jsonl
 from asdama_test.logging import get_logger
+from asdama_test.preview import contact_sheet
 
 log = get_logger(__name__)
 
 TOYS: Final = "Игрушки и игры"
+# A labeler compares the buyer photo with the product's first gallery photos; later
+# ones are mostly size charts and banners.
+_CARD_PHOTOS: Final = 3
+
+PhotoVerdict = Literal["same", "different", "unusable"]
 # Ozon resizes on its CDN: a 1000 px WebP matches the Wildberries photos and weighs a
 # tenth of a full-size review photo.
 _BUCKET: Final = re.compile(r"(/s3/[^/]+/)")
@@ -89,9 +96,19 @@ class OzonLayout:
         return self.root / "reviews.jsonl"
 
     @property
+    def labels(self) -> Path:
+        """Return the checked labels of the review photos."""
+        return self.root / "labels.jsonl"
+
+    @property
     def media(self) -> Path:
         """Return the folder of downloaded photos."""
         return self.root / "media"
+
+    @property
+    def sheets(self) -> Path:
+        """Return the folder of contact sheets for labeling."""
+        return self.root / "sheets"
 
     def product_photo(self, sku: int, index: int) -> Path:
         """Return a product's gallery photo; `index` starts at 1."""
@@ -199,3 +216,88 @@ async def collect_ozon(
         review_photos=sum(review_photos),
         failed_downloads=dl.failed,
     )
+
+
+class LabelTile(Record):
+    """One buyer photo on a contact sheet, next to the photos of its product.
+
+    Args:
+        tile: The number printed over the row.
+        sheet: The contact sheet's file name.
+        photo: The buyer photo, relative to the Ozon folder.
+        sku: The product the buyer received.
+        title: The product's title, which the sheet does not print.
+    """
+
+    tile: int
+    sheet: str
+    photo: str
+    sku: int
+    title: str
+
+
+class PhotoLabel(Record):
+    """What a buyer photo shows, checked against the product the buyer received.
+
+    Args:
+        photo: The buyer photo, relative to the Ozon folder.
+        sku: The product the buyer received.
+        verdict: `same` is that product's toy; `different` is another toy or
+            another colour of it; `unusable` has no toy to recognise (a closed box,
+            a blur, an unrelated object).
+        packaged: The toy is in a bag or a box.
+        agreed: Two independent labelers agreed; otherwise a third look decided.
+    """
+
+    photo: str
+    sku: int
+    verdict: PhotoVerdict
+    packaged: bool
+    agreed: bool
+
+
+def label_sheets(layout: OzonLayout, *, rows: int = 5) -> list[LabelTile]:
+    """Lay every buyer photo next to its product's photos on numbered sheets.
+
+    Args:
+        layout: Where the records and photos are, and where the sheets go.
+        rows: Buyer photos per sheet; more would shrink below what a labeler sees.
+    """
+    products = {p.sku: p for p in read_jsonl(layout.products, OzonProduct)}
+    pairs = [
+        (photo, products[review.sku])
+        for review in read_jsonl(layout.reviews, OzonReview)
+        for photo in layout.review_photos(review)
+        if review.sku in products and layout.product_photos(products[review.sku])
+    ]
+    tiles: list[LabelTile] = []
+    for start in range(0, len(pairs), rows):
+        sheet = f"{start // rows + 1:03d}.jpg"
+        chunk = pairs[start : start + rows]
+        contact_sheet(
+            [
+                (f"#{tile}", _tile_photos(layout, photo, product))
+                for tile, (photo, product) in enumerate(chunk, start + 1)
+            ],
+            layout.sheets / sheet,
+        )
+        tiles.extend(
+            LabelTile(
+                tile=tile,
+                sheet=sheet,
+                photo=photo.relative_to(layout.root).as_posix(),
+                sku=product.sku,
+                title=product.title,
+            )
+            for tile, (photo, product) in enumerate(chunk, start + 1)
+        )
+    write_jsonl(layout.sheets / "tiles.jsonl", tiles)
+    return tiles
+
+
+def _tile_photos(
+    layout: OzonLayout, photo: Path, product: OzonProduct
+) -> Sequence[tuple[Path, str]]:
+    """Return the buyer photo and the product's first gallery photos, captioned."""
+    cards = layout.product_photos(product)[:_CARD_PHOTOS]
+    return [(photo, "buyer"), *((card, f"card {i}") for i, card in enumerate(cards, 1))]

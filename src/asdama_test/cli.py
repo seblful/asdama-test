@@ -34,7 +34,7 @@ from asdama_test.index import CatalogIndex
 from asdama_test.index import build_index as build_catalog_index
 from asdama_test.logging import get_logger, setup_logging
 from asdama_test.matcher import Candidate, Thresholds, Verdict, decide
-from asdama_test.ozon import OzonLayout
+from asdama_test.ozon import OzonLayout, label_sheets
 from asdama_test.ozon import collect_ozon as collect_ozon_photos
 from asdama_test.preview import side_by_side
 from asdama_test.search import Searcher, SearchResult
@@ -123,6 +123,17 @@ def collect_ozon() -> None:
         collect_ozon_photos(layout, concurrency=settings.data.concurrency)
     )
     console.print(stats)
+
+
+@app.command("label-sheets")
+def make_label_sheets(
+    rows: Annotated[int, typer.Option(help="Buyer photos per sheet.")] = 5,
+) -> None:
+    """Lay each Ozon buyer photo next to its product's photos, for labeling."""
+    settings = configure()
+    layout = OzonLayout(settings.data.dir / "ozon")
+    tiles = label_sheets(layout, rows=rows)
+    console.print(f"{len(tiles)} фото на {len({t.sheet for t in tiles})} листах")
 
 
 @app.command()

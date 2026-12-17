@@ -56,6 +56,7 @@ data/raw/reviews.jsonl
 data/index/
 data/ozon/export.json
 data/ozon/media/
+data/ozon/sheets/
 outputs/
 
 # OS
