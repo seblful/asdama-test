@@ -104,14 +104,27 @@ def test_encoder_views_follow_the_chosen_mode(views: Views, count: int) -> None:
     """Full keeps the photo, crops keeps the toys, both keeps all of them."""
     encoder = PhotoEncoder(ColorEmbedder(), HalvesDetector(), views)
 
-    assert len(encoder.views(Image.new("RGB", (40, 20)))) == count
+    assert len(encoder.encode_image(Image.new("RGB", (40, 20))).vectors) == count
 
 
 def test_encoder_without_a_detector_keeps_the_full_photo() -> None:
     """No detector, or nothing detected, means the whole photo is the one view."""
     encoder = PhotoEncoder(ColorEmbedder(), None, "crops")
 
-    assert len(encoder.views(Image.new("RGB", (40, 20)))) == 1
+    encoded = encoder.encode_image(Image.new("RGB", (40, 20)))
+
+    assert len(encoded.vectors) == 1
+    assert encoded.boxes == ()
+
+
+@pytest.mark.parametrize(("views", "boxes"), [("full", 0), ("crops", 2), ("both", 2)])
+def test_encoder_reports_the_toys_it_cropped(views: Views, boxes: int) -> None:
+    """The boxes are the detector's, unless only the full photo is embedded."""
+    encoder = PhotoEncoder(ColorEmbedder(), HalvesDetector(), views)
+
+    encoded = encoder.encode_image(Image.new("RGB", (40, 20)))
+
+    assert encoded.boxes == ((0, 0, 20, 20), (20, 0, 40, 20))[:boxes]
 
 
 def test_encoder_tags_each_vector_with_its_photo(tmp_path: Path) -> None:

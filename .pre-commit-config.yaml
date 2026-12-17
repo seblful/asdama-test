@@ -1,8 +1,8 @@
 # The one definition of this project's checks: commits run the fast ones, pushes add
-# the tests, and the manual stage runs all of them. CI runs
+# the tests and the production build, and the manual stage runs all of them. CI runs
 # `uv run prek run --all-files --hook-stage manual`, so add a check here, not to CI.
 #
-# Local hooks go through `uv run`, so the lockfile pins their versions
+# Local hooks go through `uv run` or `bun run`, so the lockfile pins their versions
 # instead of prek's own environments.
 default_install_hook_types: [pre-commit, pre-push, commit-msg]
 default_stages: [pre-commit, manual]
@@ -45,6 +45,42 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+        stages: [pre-push, manual]
+      # Before tsc, so it checks the app against the API as it is now. Fails, like any
+      # fixer, when it rewrites the schema: commit what it wrote.
+      - id: api-client
+        name: api client is current
+        entry: bun run --cwd web generate
+        language: system
+        files: ^(src/|web/src/api/)
+        pass_filenames: false
+      - id: biome
+        name: biome check
+        entry: bun run --cwd web check
+        language: system
+        files: ^web/
+        types_or: [ts, tsx, javascript, jsx, json, css]
+        pass_filenames: false
+      - id: tsc
+        name: tsc type check
+        entry: bun run --cwd web typecheck
+        language: system
+        files: ^web/
+        pass_filenames: false  # tsc checks the whole program, not just staged files
+      - id: vitest
+        name: vitest
+        entry: bun run --cwd web test
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
+      # The bundler sees what tsc does not: CSS, plugins and the production build.
+      - id: vite-build
+        name: vite build
+        entry: bun run --cwd web build
+        language: system
+        files: ^web/
+        pass_filenames: false
         stages: [pre-push, manual]
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

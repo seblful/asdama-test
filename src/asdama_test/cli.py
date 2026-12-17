@@ -1,4 +1,4 @@
-"""Command line interface: collect the data, sample the base, index it and search it."""
+"""Command line interface: collect the data, index it, search it and serve the demo."""
 
 import asyncio
 import csv
@@ -13,11 +13,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
 import typer
+import uvicorn
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
 from asdama_test import PROJECT_NAME, __version__
+from asdama_test.app import create_app
 from asdama_test.collect import collect as collect_dataset
 from asdama_test.dataset import Card, DataLayout, Review, read_jsonl
 from asdama_test.evaluate import (
@@ -30,6 +32,7 @@ from asdama_test.evaluate import (
     report,
 )
 from asdama_test.evaluate import cross_validate as cross_validate_splits
+from asdama_test.images import load_image
 from asdama_test.index import CatalogIndex
 from asdama_test.index import build_index as build_catalog_index
 from asdama_test.logging import get_logger, setup_logging
@@ -205,7 +208,7 @@ def search(
     thresholds = _thresholds(settings)
     cards = {card.nm_id: card for card in read_jsonl(layout.cards, Card)}
     for photo in photos:
-        result = searcher.search(photo, thresholds)
+        result = searcher.search(load_image(photo), thresholds)
         shown = _print_answer(photo, result, cards, layout)
         if show:
             previews = [
@@ -236,6 +239,51 @@ def _print_answer(
             f"   Фото:    {layout.card_photos(card)[0].as_posix()}", soft_wrap=True
         )
     return shown
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option(help="Interface to bind.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port to bind.")] = 8000,
+    reload: Annotated[
+        bool, typer.Option(help="Restart on source changes, for development.")
+    ] = False,
+) -> None:
+    """Serve the API of the web demo; the models load before it answers."""
+    # Fails fast on bad settings, before uvicorn starts, and sets up logging for the
+    # reload supervisor, which never serves itself.
+    configure()
+    uvicorn.run(
+        # A factory by import string, which reload requires: the child imports it.
+        "asdama_test.app:create_serving_app",
+        factory=True,
+        host=host,
+        port=port,
+        reload=reload,
+        # The package only: the default, the working directory, would poll .venv too.
+        reload_dirs=[str(Path(__file__).parent)] if reload else None,
+        # Keeps uvicorn from replacing the handler setup_logging installed, so its
+        # access and error logs come out in the application's format.
+        log_config=None,
+    )
+
+
+@app.command()
+def openapi(
+    output: Annotated[
+        Path | None,
+        typer.Option(dir_okay=False, help="Write to this file instead of stdout."),
+    ] = None,
+) -> None:
+    """Print the OpenAPI schema, the contract the web app's client is generated from."""
+    schema = json.dumps(create_app().openapi(), indent=2, ensure_ascii=False) + "\n"
+    if output is None:
+        typer.echo(schema, nl=False)
+    else:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        # LF on every platform, where a redirected stdout would get CRLF on Windows: a
+        # committed schema must not change with the OS that generated it.
+        output.write_text(schema, encoding="utf-8", newline="\n")
 
 
 @app.command()

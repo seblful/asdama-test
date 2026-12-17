@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from asdama_test.dataset import Card, DataLayout, Review, write_jsonl
+from asdama_test.images import Box
 
 
 class ColorEmbedder:
@@ -29,10 +30,10 @@ class ColorEmbedder:
 class HalvesDetector:
     """Detect two toys: the left and the right half of the photo."""
 
-    def crops(self, image: Image.Image) -> list[Image.Image]:
+    def boxes(self, image: Image.Image) -> list[Box]:
         """Return both halves."""
         w, h = image.size
-        return [image.crop((0, 0, w // 2, h)), image.crop((w // 2, 0, w, h))]
+        return [(0, 0, w // 2, h), (w // 2, 0, w, h)]
 
 
 def save_photo(path: Path, color: tuple[int, int, int]) -> Path:

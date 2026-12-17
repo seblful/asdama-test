@@ -12,6 +12,10 @@ dist/
 # Virtual environments (uv)
 .venv/
 
+# Web app (Bun, Vite); dist/ above already covers the build output.
+node_modules/
+*.tsbuildinfo
+
 # Environments; .env.example is the committed config contract.
 .env
 .env.*
