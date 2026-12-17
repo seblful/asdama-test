@@ -101,8 +101,8 @@ class Review(_Record):
 class DataLayout:
     """Paths of everything under the data directory.
 
-    Metadata (listing, cards, reviews, split) is small and committed; media and the
-    index are large or rebuildable, so they are gitignored.
+    Metadata (listing, cards, split) and results are small and committed; media,
+    reviews and the index are large or rebuildable, so they are gitignored.
     """
 
     root: Path
@@ -136,6 +136,11 @@ class DataLayout:
     def index_dir(self) -> Path:
         """Return the folder of the built search index."""
         return self.root / "index"
+
+    @property
+    def results(self) -> Path:
+        """Return the folder of evaluation reports."""
+        return self.root / "results"
 
     def card_json(self, nm_id: int) -> Path:
         """Return the cached `card.json` of a card."""

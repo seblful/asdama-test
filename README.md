@@ -8,7 +8,7 @@ uv run asdama-test search photo.jpg --show
 
 ## Результат
 
-Проверка на 169 фото из отзывов тестовой части, которые не участвовали в подборе порогов. Сводка — в `data/evaluation.json`, ответ на каждое фото — в `data/evaluation.csv`.
+Проверка на 169 фото из отзывов тестовой части, которые не участвовали в подборе порогов. Сводка — в `data/results/evaluation.json`, ответ на каждое фото — в `data/results/evaluation.csv`.
 
 | Фото из отзывов | Доля |
 |:--|--:|
@@ -107,11 +107,11 @@ uv sync
 uv run asdama-test collect       # скачать карточки, отзывы и фото по data/raw/listing.json
 uv run asdama-test split         # выбрать тестовую базу и запросы (data/split.json)
 uv run asdama-test build-index   # закодировать фото базы
-uv run asdama-test evaluate      # подобрать пороги и проверить (data/evaluation.json, .csv)
+uv run asdama-test evaluate      # подобрать пороги и проверить (data/results/evaluation.json, .csv)
 uv run asdama-test search photo.jpg --show
 ```
 
-`search` печатает таблицу с названием, артикулом, ссылкой и путём к фото карточки, а `--show` открывает фото запроса рядом с найденными карточками. В `data/evaluation.csv` записан ответ на каждое тестовое фото.
+`search` печатает таблицу с названием, артикулом, ссылкой и путём к фото карточки, а `--show` открывает фото запроса рядом с найденными карточками. В `data/results/evaluation.csv` записан ответ на каждое тестовое фото.
 
 На CPU `build-index` идёт около 40 минут, в основном из-за детектора, а `evaluate` — около 15. На RTX 3050 Ti — 5,5 и 2 минуты; `search` загружает модели около 10 секунд, затем отвечает быстрее секунды на фото. Устройство выбирается само (`ASDAMA_TEST_MODEL__DEVICE=auto`). PyPI отдаёт для Windows только CPU-сборку torch; для GPU поставьте CUDA-сборку и запускайте без синхронизации:
 

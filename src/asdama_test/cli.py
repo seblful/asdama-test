@@ -233,10 +233,11 @@ def evaluate() -> None:
         f"ASDAMA_TEST_MATCH__MARGIN={tuned.margin}"
     )
     summary = {name: _report_json(r) for name, r in reports.items()}
-    (layout.root / "evaluation.json").write_text(
+    layout.results.mkdir(parents=True, exist_ok=True)
+    (layout.results / "evaluation.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
-    _write_answers(layout.root / "evaluation.csv", evaluation.test, tuned)
+    _write_answers(layout.results / "evaluation.csv", evaluation.test, tuned)
 
 
 @app.command("cross-validate")
@@ -279,7 +280,7 @@ def cross_validate(
         ],
     }
     name = encoder.embedder.model_name.replace("/", "--")
-    out = layout.root / "cross_validation" / f"{name}.json"
+    out = layout.results / "cross_validation" / f"{name}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")
 

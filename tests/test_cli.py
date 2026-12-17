@@ -131,8 +131,8 @@ def test_pipeline_runs_end_to_end(
     )
     assert "Товар не найден в тестовой базе" in rejected.stdout
     assert evaluated.exit_code == 0, evaluated.output
-    assert json.loads((layout.root / "evaluation.json").read_text())["test (tuned)"]
-    answers = (layout.root / "evaluation.csv").read_text(encoding="utf-8").splitlines()
+    assert json.loads((layout.results / "evaluation.json").read_text())["test (tuned)"]
+    answers = (layout.results / "evaluation.csv").read_text("utf-8").splitlines()
     assert answers[0].startswith("photo,nm_id,in_base")
     assert len(answers) == 1 + len(Split.load(layout.split).part("test"))
 
@@ -143,7 +143,7 @@ def test_cross_validate_reports_every_split(layout: DataLayout) -> None:
 
     assert result.exit_code == 0, result.output
     assert "Тестовые части случайных разбиений" in result.stdout
-    path = layout.root / "cross_validation" / "fake--color.json"
+    path = layout.results / "cross_validation" / "fake--color.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert [s["seed"] for s in saved["splits"]] == [0, 1]
     assert saved["test_mean"]["top1"] == 1
