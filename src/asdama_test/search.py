@@ -14,22 +14,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image
 
-from asdama_test.images import Box
+from asdama_test.images import Box, nested
 from asdama_test.index import CatalogIndex
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict, decide
 
 if TYPE_CHECKING:
     from asdama_test.vision import EncodedImage, PhotoEncoder
-
-# Two boxes overlapping this much frame the same toy.
-_SAME_TOY: Final = 0.5
-# A box this much inside another is a part of it (a head, a stand) or one of a group.
-_INSIDE: Final = 0.8
 
 
 class PhotoVerdict(StrEnum):
@@ -109,26 +104,6 @@ class SearchResult:
         return (self.main, *self.others)
 
 
-def distinct_toys(boxes: Sequence[Box]) -> list[Box]:
-    """Keep the boxes that frame one toy each, most confident first.
-
-    A box around several others frames a group, and a box inside a single other box
-    frames a part of that toy: neither is a toy of its own.
-    """
-    inside = {
-        i: [j for j, other in enumerate(boxes) if j != i and _inside(other, box)]
-        for i, box in enumerate(boxes)
-    }
-    groups = {i for i, parts in inside.items() if len(parts) >= 2}
-    parts = {
-        j
-        for i, contained in inside.items()
-        if i not in groups and len(contained) == 1
-        for j in contained
-    }
-    return [box for i, box in enumerate(boxes) if i not in groups | parts]
-
-
 def rank_photo(
     index: CatalogIndex,
     vectors: np.ndarray,
@@ -149,39 +124,40 @@ def rank_photo(
     main_box = views[index.best_view(vectors, ranking[0].nm_id)] if ranking else None
     if main_box is None and len(boxes) == 1:
         main_box = boxes[0]
-    toys: list[ToyRanking] = []
-    distinct = distinct_toys(boxes)
-    if len(distinct) >= 2:
-        for row, box in enumerate(views):
-            if box is None or box not in distinct:
-                continue
-            if main_box is not None and _overlap(box, main_box) > _SAME_TOY:
-                continue
-            toys.append(ToyRanking(box, tuple(index.rank(vectors[row : row + 1]))))
-    return PhotoRanking(ToyRanking(main_box, ranking), tuple(toys), boxes, detector_ran)
+    toys = tuple(
+        ToyRanking(box, tuple(index.rank(vectors[row : row + 1])))
+        for row, box in enumerate(views)
+        if box is not None and box != main_box and len(boxes) >= 2
+    )
+    return PhotoRanking(ToyRanking(main_box, ranking), toys, boxes, detector_ran)
 
 
 def answer(ranked: PhotoRanking, thresholds: Thresholds) -> SearchResult:
     """Decide what the photo shows from its rankings.
 
-    Another toy is reported when its best card is new: not the main toy's answer and
-    not another toy's. A card the main toy was torn between that is another toy's
-    best card is that toy, not a look-alike, so it leaves the main answer. When the
-    photo as a whole matches nothing but one of its toys does, that toy leads the
-    answer: the other toys diluted the photo's match.
+    Toys claim their boxes best match first, and a box nested in a claimed one is a
+    part of that toy (a head, a stand), never a toy of its own. Another toy is
+    reported when its best card is new: not the main toy's answer and not another
+    toy's. A card the main toy was torn between that is another toy's best card is
+    that toy, not a look-alike, so it leaves the main answer. When the photo as a
+    whole matches nothing but one of its toys does, that toy leads the answer: the
+    other toys diluted the photo's match.
     """
     main = _decide(ranked.main, thresholds)
     shown = [candidate.nm_id for candidate in main.decision.candidates]
+    taken = [] if ranked.main.box is None else [ranked.main.box]
+    best_cards = set(shown[:1])
     others: list[ToyAnswer] = []
     unmatched: list[Box] = []
-    for toy in ranked.toys:
+    for toy in sorted(ranked.toys, key=_top_score, reverse=True):
+        if toy.box is None or any(nested(toy.box, box) for box in taken):
+            continue
+        taken.append(toy.box)
         decided = _decide(toy, thresholds)
         if not decided.decision.candidates:
-            if toy.box is not None:
-                unmatched.append(toy.box)
-            continue
-        best = decided.decision.candidates[0].nm_id
-        if best not in shown[:1] and best not in {_best(other) for other in others}:
+            unmatched.append(toy.box)
+        elif (best := _best(decided)) not in best_cards:
+            best_cards.add(best)
             others.append(decided)
     claimed = {_best(other) for other in others}
     if claimed & set(shown[1:]):
@@ -205,32 +181,15 @@ def _best(toy: ToyAnswer) -> int:
     return toy.decision.candidates[0].nm_id
 
 
+def _top_score(toy: ToyRanking) -> float:
+    return toy.ranking[0].score if toy.ranking else float("-inf")
+
+
 def _without(decision: Decision, cards: set[int]) -> Decision:
     """Drop the runners-up that are other toys; the best card always stays."""
     best, *rest = decision.candidates
     kept = (best, *(c for c in rest if c.nm_id not in cards))
     return Decision(Verdict.FOUND if len(kept) == 1 else Verdict.AMBIGUOUS, kept)
-
-
-def _area(box: Box) -> int:
-    x0, y0, x1, y1 = box
-    return max(0, x1 - x0) * max(0, y1 - y0)
-
-
-def _intersection(a: Box, b: Box) -> int:
-    return _area((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
-
-
-def _overlap(a: Box, b: Box) -> float:
-    """Return the intersection over the union of two boxes."""
-    shared = _intersection(a, b)
-    union = _area(a) + _area(b) - shared
-    return shared / union if union else 0.0
-
-
-def _inside(part: Box, whole: Box) -> bool:
-    """Tell whether most of `part` lies within `whole`."""
-    return _area(part) > 0 and _intersection(part, whole) / _area(part) >= _INSIDE
 
 
 @dataclass(frozen=True)

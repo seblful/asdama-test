@@ -24,7 +24,7 @@ from transformers import (
 )
 from transformers.utils import logging as transformers_logging
 
-from asdama_test.images import Box, load_image, pad_to_square
+from asdama_test.images import Box, distinct_toys, load_image, pad_to_square
 from asdama_test.logging import get_logger
 from asdama_test.settings import ModelSettings
 
@@ -146,8 +146,8 @@ class Cropper:
         prompt: str,
         device: str,
         *,
-        threshold: float = 0.3,
-        max_crops: int = 5,
+        threshold: float = 0.2,
+        max_crops: int = 6,
         resolution: int = 400,
     ) -> None:
         self._device = resolve_device(device)
@@ -180,7 +180,7 @@ class Cropper:
         )[0]
         order = detection["scores"].argsort(descending=True).tolist()
         raw = [detection["boxes"][i].tolist() for i in order]
-        return list(_useful_boxes(raw, image.size))[: self._max_crops]
+        return distinct_toys(list(_useful_boxes(raw, image.size)))[: self._max_crops]
 
 
 def _useful_boxes(

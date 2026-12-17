@@ -146,6 +146,16 @@ def label(photo: str, verdict: str = "same", *, other_toys: bool = False) -> Pho
     )
 
 
+def test_fair_leaves_out_crowded_photos_of_toys_outside_the_base() -> None:
+    """Another toy beside one outside the base may be in it: no answer is known."""
+    outside = query(1, in_base=False)
+    inside = query(1, in_base=True)
+    crowded = {"1.webp": label("1.webp", other_toys=True)}
+
+    assert fair([outside], crowded) == []
+    assert fair([inside], crowded) == [inside]
+
+
 def test_fair_keeps_photos_of_the_received_toy() -> None:
     """Photos of another toy or of no toy are not fair queries; unlabelled ones are."""
     queries = [query(nm, in_base=True) for nm in (1, 2, 3, 4)]

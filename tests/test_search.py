@@ -15,7 +15,6 @@ from asdama_test.search import (
     Searcher,
     ToyRanking,
     answer,
-    distinct_toys,
 )
 from asdama_test.vision import PhotoEncoder, ToyDetector
 from tests.fakes import ColorEmbedder, HalvesDetector, make_card, save_photo
@@ -114,25 +113,6 @@ def test_a_toy_found_without_a_detector_is_found(tmp_path: Path) -> None:
     assert result.main.box is None
 
 
-@pytest.mark.parametrize(
-    ("boxes", "kept"),
-    [
-        ([(0, 0, 10, 10), (20, 0, 30, 10)], [(0, 0, 10, 10), (20, 0, 30, 10)]),
-        # A box around two toys frames the group, not a toy.
-        (
-            [(0, 0, 30, 10), (0, 0, 10, 10), (20, 0, 30, 10)],
-            [(0, 0, 10, 10), (20, 0, 30, 10)],
-        ),
-        # A box inside a single other box frames a part of that toy.
-        ([(0, 0, 30, 30), (5, 5, 10, 10)], [(0, 0, 30, 30)]),
-        ([], []),
-    ],
-)
-def test_distinct_toys(boxes: list[Box], kept: list[Box]) -> None:
-    """Groups and parts are dropped; separate toys are kept in order."""
-    assert distinct_toys(boxes) == kept
-
-
 def ranking(*pairs: tuple[int, float]) -> tuple[Candidate, ...]:
     """Build a ranking from (card, score) pairs."""
     return tuple(Candidate(nm_id, score) for nm_id, score in pairs)
@@ -189,3 +169,38 @@ def test_the_same_card_twice_is_one_answer() -> None:
     result = answer(ranked, Thresholds(0.5, 0.05))
 
     assert (len(result.answers), result.unmatched) == (1, ())
+
+
+def test_a_box_inside_a_claimed_toy_is_part_of_it() -> None:
+    """A head inside the main toy never becomes a second toy, matched or not."""
+    ranked = PhotoRanking(
+        main=ToyRanking((0, 0, 30, 30), ranking((1, 0.9))),
+        toys=(
+            ToyRanking((5, 5, 15, 15), ranking((2, 0.8))),
+            ToyRanking((10, 10, 20, 20), ranking((3, 0.1))),
+        ),
+        boxes=((0, 0, 30, 30), (5, 5, 15, 15), (10, 10, 20, 20)),
+        detector_ran=True,
+    )
+
+    result = answer(ranked, Thresholds(0.5, 0.05))
+
+    assert (result.others, result.unmatched) == ((), ())
+
+
+def test_the_better_match_claims_a_box_first() -> None:
+    """Of two nested boxes, the one matching a card more closely is the toy."""
+    ranked = PhotoRanking(
+        main=ToyRanking((0, 0, 10, 10), ranking((1, 0.9))),
+        toys=(
+            ToyRanking((20, 0, 50, 30), ranking((3, 0.2))),
+            ToyRanking((25, 5, 35, 15), ranking((2, 0.8))),
+        ),
+        boxes=((0, 0, 10, 10), (20, 0, 50, 30), (25, 5, 35, 15)),
+        detector_ran=True,
+    )
+
+    result = answer(ranked, Thresholds(0.5, 0.05))
+
+    assert [toy.box for toy in result.others] == [(25, 5, 35, 15)]
+    assert result.unmatched == ()

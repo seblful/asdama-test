@@ -282,13 +282,16 @@ def rank_queries(
 
 
 def fair(queries: Sequence[Query], labels: Mapping[str, PhotoLabel]) -> list[Query]:
-    """Keep the photos that show the toy the buyer received; all without labels."""
-    if not labels:
-        return list(queries)
+    """Keep the photos that show the toy the buyer received; all without labels.
+
+    A photo of a toy outside the base that shows other toys too is left out: one of
+    them may be in the base, so neither "not found" nor a card is known to be right.
+    """
     return [
         query
         for query in queries
-        if (label := labels.get(query.photo)) is None or label.verdict == "same"
+        if (label := labels.get(query.photo)) is None
+        or (label.verdict == "same" and (query.in_base or not label.other_toys))
     ]
 
 

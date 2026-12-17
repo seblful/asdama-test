@@ -62,7 +62,8 @@ export function TruthCheck({ checked }: { checked: CheckedAnswer }) {
           </p>
           {checked.photo.scene === "several_toys" ? (
             <p className="mt-1 text-zinc-500">
-              На фото рядом есть и другие игрушки.
+              На фото рядом есть и другие игрушки: отзыв проверяет только
+              купленную, карточки остальных проверить не по чему.
             </p>
           ) : null}
         </div>
