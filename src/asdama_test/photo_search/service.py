@@ -79,6 +79,15 @@ class PhotoFinder:
             elapsed_ms=elapsed_ms,
         )
 
+    def warm_up(self) -> None:
+        """Run one search on a blank photo, so the first real one is not the slow one.
+
+        The first pass through the models picks GPU kernels and fills caches, which
+        takes seconds that a person waiting for an answer would otherwise see.
+        """
+        with self._lock:
+            self.searcher.search(Image.new("RGB", (64, 64), "white"), self.thresholds)
+
     def find_upload(self, upload: BinaryIO) -> SearchAnswer:
         """Search for the toy in an uploaded file.
 

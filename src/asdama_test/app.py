@@ -35,6 +35,7 @@ def load_from_settings() -> AppContext:
     settings = Settings()
     log.info("loading models", embedder=settings.model.embedder)
     context = load_context(settings, encoder_from_settings(settings.model))
+    context.finder.warm_up()
     log.info("ready", cards=len(context.catalog.base))
     return context
 

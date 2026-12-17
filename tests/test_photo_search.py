@@ -3,6 +3,7 @@
 from io import BytesIO
 
 import httpx2
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -108,3 +109,16 @@ def test_a_request_without_a_photo_is_invalid(evaluated: DataLayout) -> None:
     """The photo field is required."""
     with serve(evaluated.root) as client:
         assert client.post("/api/search").status_code == 422
+
+
+def test_warm_up_searches_without_answering(evaluated: DataLayout) -> None:
+    """Warming the models up leaves the next answer as it would have been."""
+    nm_id, color = base_card(evaluated)
+
+    with serve(evaluated.root) as client:
+        app = client.app
+        assert isinstance(app, FastAPI)
+        app.state.finder.warm_up()
+        answer = upload(client, color).json()
+
+    assert answer["matches"][0]["card"]["nm_id"] == nm_id
