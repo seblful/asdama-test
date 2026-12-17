@@ -6,7 +6,6 @@ where it stopped. Delete `data/raw/media` to refresh everything.
 
 import asyncio
 import json
-import logging
 from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -141,8 +140,6 @@ async def collect(
         concurrency: Most requests in flight at once.
         transport: An httpx transport to use instead of the network, for tests.
     """
-    # httpx logs every request at INFO: thousands of lines that bury the summary.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     listing = load_listing(layout.listing)
     # Some listed image folders sit on a geo CDN that redirects to the main one.
     async with httpx.AsyncClient(

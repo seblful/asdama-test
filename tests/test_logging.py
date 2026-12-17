@@ -69,6 +69,16 @@ def test_level_drops_quieter_events(capsys: pytest.CaptureFixture[str]) -> None:
     assert [r["event"] for r in _json_records(capsys.readouterr().err)] == ["kept"]
 
 
+def test_http_client_requests_stay_quiet(capsys: pytest.CaptureFixture[str]) -> None:
+    """An HTTP client's line per request is dropped; its warnings still show."""
+    setup_logging(LoggingSettings(format="json"))
+
+    logging.getLogger("httpx2").info("HTTP Request: GET https://huggingface.co")
+    logging.getLogger("httpx2").warning("retrying")
+
+    assert [r["event"] for r in _json_records(capsys.readouterr().err)] == ["retrying"]
+
+
 def test_library_logs_are_rendered_like_application_logs(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

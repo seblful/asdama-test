@@ -31,6 +31,11 @@ _SHARED_PROCESSORS: Final = [
 ]
 
 
+# HTTP clients log every request at INFO: Hugging Face's model checks and the
+# collector's thousands of downloads would bury the application's own output.
+_CHATTY_LOGGERS: Final = ("httpx", "httpx2")
+
+
 def get_logger(name: str | None = None) -> structlog.typing.FilteringBoundLogger:
     """Return a structlog logger, safe to call at import time before setup.
 
@@ -87,6 +92,8 @@ def setup_logging(settings: LoggingSettings) -> None:
     root = logging.getLogger()
     root.setLevel(level)
     root.addHandler(handler)
+    for name in _CHATTY_LOGGERS:
+        logging.getLogger(name).setLevel(max(level, logging.WARNING))
     _installed.append(handler)
     logging.captureWarnings(True)
 
@@ -111,5 +118,7 @@ def reset_logging() -> None:
         root.removeHandler(handler)
         handler.close()
     _installed.clear()
+    for name in _CHATTY_LOGGERS:
+        logging.getLogger(name).setLevel(logging.NOTSET)
     logging.captureWarnings(False)
     structlog.reset_defaults()
