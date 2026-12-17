@@ -1,12 +1,18 @@
-import type { SearchAnswer } from "../../api/client";
+import type { Match, SearchAnswer, Verdict } from "../../api/client";
 import { formatDuration, plural } from "../../lib/format";
 import { IconAlert } from "../../ui/icons";
 import { Spinner } from "../../ui/Spinner";
 import { StatusIcon } from "../../ui/StatusIcon";
 import { ProductCard } from "../catalog/ProductCard";
-import { VERDICT_ORDER, VERDICTS } from "./verdicts";
+import { toyCount } from "./marks";
+import { OTHER_TOY, SEVERAL_TOYS, VERDICT_ORDER, VERDICTS } from "./verdicts";
 
 const TOYS = { one: "игрушка", few: "игрушки", many: "игрушек" };
+const STRANGERS = {
+  one: "игрушка не похожа",
+  few: "игрушки не похожи",
+  many: "игрушек не похожи",
+};
 
 /** Before any search: the three answers the program can give. */
 function Rules() {
@@ -26,6 +32,15 @@ function Rules() {
             </div>
           </li>
         ))}
+        <li className="flex gap-4">
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-zinc-900 text-xs font-semibold text-white">
+            2
+          </span>
+          <div>
+            <p className="font-medium">{SEVERAL_TOYS.title}</p>
+            <p className="text-sm text-zinc-500">{SEVERAL_TOYS.rule}</p>
+          </div>
+        </li>
       </ul>
     </div>
   );
@@ -61,10 +76,42 @@ function Searching() {
   );
 }
 
+/** The cards one toy may be: one if found, up to three ranked if not certain. */
+function MatchList({ matches }: { matches: readonly Match[] }) {
+  return (
+    <ol className="mt-3 space-y-3">
+      {matches.map((match, index) => (
+        <li key={match.card.nm_id}>
+          <ProductCard
+            card={match.card}
+            score={match.score}
+            rank={matches.length > 1 ? index + 1 : undefined}
+          />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** A numbered toy of the photo, as its box on the photo is numbered. */
+function ToyHeading({ number, verdict }: { number: number; verdict: Verdict }) {
+  return (
+    <h3 className="flex items-center gap-2 text-sm font-medium text-zinc-600">
+      <span className="grid size-6 place-items-center rounded-full bg-zinc-900 text-xs font-semibold text-white">
+        {number}
+      </span>
+      Игрушка {number} — {OTHER_TOY[verdict].label}
+      <StatusIcon tone={OTHER_TOY[verdict].tone} size="sm" />
+    </h3>
+  );
+}
+
 /** The verdict, the cards behind it, and the nearest card when none qualified. */
 function Answer({ answer }: { answer: SearchAnswer }) {
   const verdict = VERDICTS[answer.verdict];
-  const toys = answer.boxes.length;
+  const toys = toyCount(answer);
+  const several = answer.others.length > 0;
+  const strangers = answer.unmatched.length;
   return (
     <div className="animate-rise">
       <div className="flex items-start gap-4">
@@ -73,7 +120,11 @@ function Answer({ answer }: { answer: SearchAnswer }) {
           <h2 className="text-2xl font-semibold tracking-tight">
             {verdict.title}
           </h2>
-          <p className="mt-0.5 text-zinc-500">{verdict.hint}</p>
+          <p className="mt-0.5 text-zinc-500">
+            {several
+              ? "На фото несколько игрушек из базы — для каждой своя карточка."
+              : verdict.hint}
+          </p>
         </div>
       </div>
       <p className="mt-4 text-xs text-zinc-400">
@@ -83,17 +134,38 @@ function Answer({ answer }: { answer: SearchAnswer }) {
         · ответ за {formatDuration(answer.elapsed_ms)}
       </p>
       {answer.matches.length > 0 ? (
-        <ol className="mt-5 space-y-3">
-          {answer.matches.map((match, index) => (
-            <li key={match.card.nm_id}>
-              <ProductCard
-                card={match.card}
-                score={match.score}
-                rank={answer.matches.length > 1 ? index + 1 : undefined}
-              />
-            </li>
-          ))}
-        </ol>
+        <section aria-label="Игрушка 1" className="mt-5">
+          {several ? (
+            <ToyHeading
+              number={1}
+              verdict={answer.verdict === "found" ? "found" : "ambiguous"}
+            />
+          ) : null}
+          <MatchList matches={answer.matches} />
+        </section>
+      ) : null}
+      {answer.others.map((toy, index) => (
+        <section
+          // biome-ignore lint/suspicious/noArrayIndexKey: toys are numbered, not identified
+          key={index}
+          aria-label={`Игрушка ${index + 2}`}
+          className="mt-6"
+        >
+          <ToyHeading number={index + 2} verdict={toy.verdict} />
+          <MatchList matches={toy.matches} />
+        </section>
+      ))}
+      {strangers > 0 ? (
+        <p className="mt-6 flex items-start gap-3 rounded-2xl bg-zinc-50 p-4 text-sm text-zinc-600">
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-zinc-700 text-xs font-semibold text-white">
+            ?
+          </span>
+          <span>
+            Ещё {strangers} {plural(strangers, STRANGERS)} ни на одну карточку
+            тестовой базы — скорее всего, это другие покупки. На фото{" "}
+            {strangers === 1 ? "она обведена" : "они обведены"} пунктиром.
+          </span>
+        </p>
       ) : null}
       {answer.nearest ? (
         <div className="mt-6">

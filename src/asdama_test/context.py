@@ -5,7 +5,9 @@ from typing import TYPE_CHECKING
 
 from asdama_test.catalog.service import Catalog
 from asdama_test.dataset import Card, DataLayout, read_jsonl
+from asdama_test.evaluate import blank_queries, fair
 from asdama_test.index import CatalogIndex
+from asdama_test.labels import read_labels
 from asdama_test.matcher import Thresholds
 from asdama_test.photo_search.service import PhotoFinder
 from asdama_test.search import Searcher
@@ -42,5 +44,7 @@ def load_context(settings: Settings, encoder: PhotoEncoder) -> AppContext:
         Thresholds(settings.match.accept, settings.match.margin),
         catalog,
     )
-    testset = HeldOutPhotos.load(layout, split.part("test"), catalog, finder)
+    labels = read_labels(layout.labels)
+    held_out = [*fair(split.part("test"), labels), *blank_queries(labels)]
+    testset = HeldOutPhotos.load(layout, held_out, catalog, finder, labels)
     return AppContext(catalog, finder, testset)

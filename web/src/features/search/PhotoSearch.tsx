@@ -4,6 +4,7 @@ import type { ReviewPhoto } from "../../api/client";
 import { checkQuery, reviewPhotosQuery } from "../testset/queries";
 import { ReviewPhotoPicker } from "../testset/ReviewPhotoPicker";
 import { AnswerPanel } from "./AnswerPanel";
+import { toyMarks } from "./marks";
 import { PhotoDrop } from "./PhotoDrop";
 import { QueryPhoto } from "./QueryPhoto";
 import { searchUpload } from "./queries";
@@ -96,7 +97,7 @@ export function PhotoSearch({
                 key={subject.src}
                 src={subject.src}
                 alt={subject.alt}
-                boxes={pending ? [] : answer?.boxes}
+                marks={pending || !answer ? [] : toyMarks(answer)}
                 scanning={pending}
               />
             ) : null}

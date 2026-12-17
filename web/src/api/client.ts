@@ -30,6 +30,18 @@ export interface CatalogCard {
 }
 
 /**
+ * What the photo shows, as two labelers saw it; None if unlabelled
+ */
+export type ReviewPhotoScene = typeof ReviewPhotoScene[keyof typeof ReviewPhotoScene] | null;
+
+
+export const ReviewPhotoScene = {
+  one_toy: 'one_toy',
+  several_toys: 'several_toys',
+  no_toy: 'no_toy',
+} as const;
+
+/**
  * How one answer compares with the truth.
  */
 export type Outcome = typeof Outcome[keyof typeof Outcome];
@@ -54,20 +66,23 @@ export interface ReviewPhoto {
   truth: CatalogCard;
   /** Whether a card of the same product group is in the test base */
   sibling_in_base: boolean;
+  /** What the photo shows, as two labelers saw it; None if unlabelled */
+  scene: ReviewPhotoScene;
   /** How the evaluation judged its answer; None before it ran */
   outcome: Outcome | null;
 }
 
 /**
- * What the search concluded about a photo.
+ * What a photo shows, as a whole.
  */
-export type Verdict = typeof Verdict[keyof typeof Verdict];
+export type PhotoVerdict = typeof PhotoVerdict[keyof typeof PhotoVerdict];
 
 
-export const Verdict = {
+export const PhotoVerdict = {
   found: 'found',
   ambiguous: 'ambiguous',
   not_found: 'not_found',
+  no_toy: 'no_toy',
 } as const;
 
 /**
@@ -90,14 +105,45 @@ export interface ToyBox {
 }
 
 /**
- * What a photo shows: one card, up to three look-alikes, or none.
+ * What the search concluded about a photo.
+ */
+export type Verdict = typeof Verdict[keyof typeof Verdict];
+
+
+export const Verdict = {
+  found: 'found',
+  ambiguous: 'ambiguous',
+  not_found: 'not_found',
+} as const;
+
+/**
+ * Another toy in the photo that matches cards of the test base.
+ */
+export interface OtherToy {
+  /** Found, or ambiguous between several cards */
+  verdict: Verdict;
+  /** One card if found, up to three if not */
+  matches: Match[];
+  /** Where the toy is in the photo */
+  box: ToyBox | null;
+}
+
+/**
+ * What a photo shows: its main toy, other toys from the base, or nothing.
  */
 export interface SearchAnswer {
-  verdict: Verdict;
+  /** About the main toy; no_toy when the detector saw no toy at all */
+  verdict: PhotoVerdict;
   /** One card if found, up to three if ambiguous, none if not found */
   matches: Match[];
+  /** Where the main toy is; None when the whole photo matched best */
+  box: ToyBox | null;
   /** The closest card when none is close enough to be the answer */
   nearest: Match | null;
+  /** Other toys in the photo that match cards of the test base */
+  others: OtherToy[];
+  /** Where the other toys are that match no card of the test base */
+  unmatched: ToyBox[];
   /** The toys found, most confident first */
   boxes: ToyBox[];
   /** Lowest score counted as found */
@@ -115,6 +161,30 @@ export interface CheckedAnswer {
   photo: ReviewPhoto;
   answer: SearchAnswer;
   outcome: Outcome;
+}
+
+/**
+ * How the search copes with photos of several toys and photos of none.
+ */
+export interface EdgeSummary {
+  /** Held-out photos of one toy alone */
+  single: number;
+  /** Share of them given a made-up second toy */
+  extra_items: number;
+  /** Held-out in-base photos with other toys beside */
+  multi: number;
+  /** Share of them whose card was answered */
+  multi_found: number;
+  /** Mean number of toys answered on them */
+  multi_items: number;
+  /** Photos with no toy to recognise */
+  no_toy: number;
+  /** Share of them shown no card at all */
+  no_toy_quiet: number;
+  /** Share of them reported as no toy */
+  no_toy_flagged: number;
+  /** Share of labelled photos of a toy wrongly reported as no toy */
+  toy_flagged: number;
 }
 
 /**
@@ -143,6 +213,8 @@ export interface EvaluationSummary {
   margin: number;
   /** Mean of the found and the rejected rates */
   score: number;
+  /** Photos of several toys and of none; None without labels */
+  edges: EdgeSummary | null;
 }
 
 export type ValidationErrorCtx = { [key: string]: unknown };

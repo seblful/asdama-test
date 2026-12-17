@@ -10,9 +10,9 @@ from PIL import Image
 from asdama_test.catalog.service import Catalog
 from asdama_test.images import Box, load_image
 from asdama_test.logging import get_logger
-from asdama_test.matcher import Candidate, Thresholds, Verdict
-from asdama_test.photo_search.schemas import Match, SearchAnswer, ToyBox
-from asdama_test.search import Searcher
+from asdama_test.matcher import Candidate, Thresholds
+from asdama_test.photo_search.schemas import Match, OtherToy, SearchAnswer, ToyBox
+from asdama_test.search import PhotoVerdict, Searcher
 
 log = get_logger(__name__)
 
@@ -41,23 +41,39 @@ class PhotoFinder:
     )
 
     def find(self, photo: Image.Image) -> SearchAnswer:
-        """Search the test base for the toy in a photo."""
+        """Search the test base for the toys in a photo."""
         with self._lock:
             start = time.perf_counter()
             result = self.searcher.search(photo, self.thresholds)
             elapsed_ms = round(1000 * (time.perf_counter() - start))
-        verdict = result.decision.verdict
-        nearest = (
-            result.ranking[0]
-            if verdict is Verdict.NOT_FOUND and result.ranking
-            else None
+        verdict = result.verdict
+        ranking = result.main.ranking
+        nearest = ranking[0] if verdict is PhotoVerdict.NOT_FOUND and ranking else None
+        log.info(
+            "photo searched",
+            verdict=verdict.value,
+            toys=len(result.answers),
+            elapsed_ms=elapsed_ms,
         )
-        log.info("photo searched", verdict=verdict.value, elapsed_ms=elapsed_ms)
+
+        def box(found: Box | None) -> ToyBox | None:
+            return _relative(found, photo.size) if found else None
+
         return SearchAnswer(
             verdict=verdict,
-            matches=[self._match(c) for c in result.decision.candidates],
+            matches=[self._match(c) for c in result.main.decision.candidates],
+            box=box(result.main.box),
             nearest=self._match(nearest) if nearest else None,
-            boxes=[_relative(box, photo.size) for box in result.boxes],
+            others=[
+                OtherToy(
+                    verdict=toy.decision.verdict,
+                    matches=[self._match(c) for c in toy.decision.candidates],
+                    box=box(toy.box),
+                )
+                for toy in result.others
+            ],
+            unmatched=[_relative(found, photo.size) for found in result.unmatched],
+            boxes=[_relative(found, photo.size) for found in result.boxes],
             accept=self.thresholds.accept,
             margin=self.thresholds.margin,
             elapsed_ms=elapsed_ms,

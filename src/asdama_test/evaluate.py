@@ -5,10 +5,14 @@ part and judged on the held-out test part, so the reported numbers are not fitte
 the photos they describe. A test part holds under two hundred photos, so its score
 moves by several points with the luck of the draw; repeating the whole evaluation
 over splits sampled from several seeds shows by how much.
+
+Checked labels, when there are any, keep the score to photos that show the toy the
+buyer received, and test the edge cases apart: photos with other toys beside it, and
+photos with no toy to recognise, which must find nothing.
 """
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -18,9 +22,10 @@ import numpy as np
 
 from asdama_test.dataset import Card, DataLayout, Review
 from asdama_test.index import build_index
+from asdama_test.labels import PhotoLabel
 from asdama_test.logging import get_logger
-from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict, decide
-from asdama_test.search import Searcher
+from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict
+from asdama_test.search import PhotoRanking, Searcher, SearchResult, answer
 from asdama_test.split import Query, Split, make_split
 
 if TYPE_CHECKING:
@@ -48,15 +53,31 @@ class Outcome(StrEnum):
 
 @dataclass(frozen=True)
 class RankedQuery:
-    """A labelled query photo and the cards the index ranked for it."""
+    """A labelled query photo and the cards the index ranked for it and its toys."""
 
     query: Query
-    ranking: tuple[Candidate, ...]
+    ranked: PhotoRanking
+    label: PhotoLabel | None = None
+
+    @property
+    def ranking(self) -> tuple[Candidate, ...]:
+        """Return the cards ranked for the photo as a whole."""
+        return self.ranked.main.ranking
+
+    def answer(self, thresholds: Thresholds) -> SearchResult:
+        """Return the answer the search gives under `thresholds`."""
+        return answer(self.ranked, thresholds)
 
 
-def judge(query: Query, decision: Decision) -> Outcome:
-    """Classify an answer to a query photo."""
-    shown = {candidate.nm_id for candidate in decision.candidates}
+def judge(query: Query, decision: Decision, others: Sequence[Decision] = ()) -> Outcome:
+    """Classify an answer to a query photo.
+
+    Args:
+        query: The photo and the card its buyer received.
+        decision: The answer about the photo's main toy.
+        others: The answers about its other toys; the received card counts as found
+            when one of them shows it, since the photo is then answered toy by toy.
+    """
     if not query.in_base:
         return (
             Outcome.REJECTED
@@ -65,9 +86,16 @@ def judge(query: Query, decision: Decision) -> Outcome:
         )
     if decision.verdict is Verdict.NOT_FOUND:
         return Outcome.MISSED
-    if query.nm_id not in shown:
-        return Outcome.WRONG
-    return Outcome.EXACT if decision.verdict is Verdict.FOUND else Outcome.AMBIGUOUS_HIT
+    for toy in (decision, *others):
+        if query.nm_id in {candidate.nm_id for candidate in toy.candidates}:
+            found = toy.verdict is Verdict.FOUND
+            return Outcome.EXACT if found else Outcome.AMBIGUOUS_HIT
+    return Outcome.WRONG
+
+
+def judge_result(query: Query, result: SearchResult) -> Outcome:
+    """Classify the answer about every toy of a query photo."""
+    return judge(query, result.main.decision, [toy.decision for toy in result.others])
 
 
 @dataclass(frozen=True)
@@ -113,7 +141,7 @@ def report(ranked: Sequence[RankedQuery], thresholds: Thresholds) -> Report:
         ranked: Queries with their rankings.
         thresholds: The decision thresholds to apply.
     """
-    outcomes = Counter(judge(r.query, decide(r.ranking, thresholds)) for r in ranked)
+    outcomes = Counter(judge_result(r.query, r.answer(thresholds)) for r in ranked)
     positives = [r for r in ranked if r.query.in_base]
 
     def hit_rate(k: int) -> float:
@@ -152,8 +180,86 @@ def calibrate(ranked: Sequence[RankedQuery]) -> Thresholds:
     return candidates[len(candidates) // 2]
 
 
+@dataclass(frozen=True)
+class EdgeReport:
+    """How the answers cope with photos of several toys and photos of none.
+
+    Args:
+        single: Labelled photos of one toy alone.
+        extra_items: Share of `single` that were given a second, made-up toy.
+        multi: Labelled in-base photos with other toys beside the received one.
+        multi_found: Share of `multi` whose received card is among the answers.
+        multi_items: Mean number of toys answered on `multi`.
+        no_toy: Photos with no toy to recognise.
+        no_toy_quiet: Share of `no_toy` that were shown no card at all.
+        no_toy_flagged: Share of `no_toy` reported as having no toy.
+        toy_flagged: Share of labelled photos of a toy reported as having none.
+    """
+
+    single: int
+    extra_items: float
+    multi: int
+    multi_found: float
+    multi_items: float
+    no_toy: int
+    no_toy_quiet: float
+    no_toy_flagged: float
+    toy_flagged: float
+
+
+def edge_report(
+    ranked: Sequence[RankedQuery],
+    no_toy: Sequence[RankedQuery],
+    thresholds: Thresholds,
+) -> EdgeReport:
+    """Judge the per-toy answers on labelled photos.
+
+    Args:
+        ranked: Labelled queries; those without a label are skipped.
+        no_toy: Photos with nothing to recognise.
+        thresholds: The decision thresholds to apply.
+    """
+    single = [r for r in ranked if r.label and not r.label.other_toys]
+    multi = [r for r in ranked if r.label and r.label.other_toys and r.query.in_base]
+
+    def shown(result: SearchResult) -> set[int]:
+        return {c.nm_id for toy in result.answers for c in toy.decision.candidates}
+
+    single_results = [r.answer(thresholds) for r in single]
+    multi_results = [r.answer(thresholds) for r in multi]
+    blank_results = [r.answer(thresholds) for r in no_toy]
+    return EdgeReport(
+        single=len(single),
+        extra_items=_share(bool(result.others) for result in single_results),
+        multi=len(multi),
+        multi_found=_share(
+            r.query.nm_id in shown(result)
+            for r, result in zip(multi, multi_results, strict=True)
+        ),
+        multi_items=(
+            sum(len(result.answers) for result in multi_results) / len(multi)
+            if multi
+            else 0.0
+        ),
+        no_toy=len(no_toy),
+        no_toy_quiet=_share(not result.answers for result in blank_results),
+        no_toy_flagged=_share(result.verdict == "no_toy" for result in blank_results),
+        toy_flagged=_share(
+            r.answer(thresholds).verdict == "no_toy" for r in ranked if r.label
+        ),
+    )
+
+
+def _share(flags: Iterable[bool]) -> float:
+    values = list(flags)
+    return sum(values) / len(values) if values else 0.0
+
+
 def rank_queries(
-    searcher: Searcher, root: Path, queries: Sequence[Query]
+    searcher: Searcher,
+    root: Path,
+    queries: Sequence[Query],
+    labels: Mapping[str, PhotoLabel] | None = None,
 ) -> list[RankedQuery]:
     """Rank the cards for every query photo.
 
@@ -161,34 +267,87 @@ def rank_queries(
         searcher: Embeds the photos and ranks the cards.
         root: The data directory the query paths are relative to.
         queries: The labelled photos.
+        labels: Checked labels by photo, attached to the queries they describe.
     """
     rankings = searcher.rank_all([root / query.photo for query in queries])
+    labels = labels or {}
     return [
-        RankedQuery(query, tuple(ranking))
+        RankedQuery(query, ranking, labels.get(query.photo))
         for query, ranking in zip(queries, rankings, strict=True)
+    ]
+
+
+def fair(queries: Sequence[Query], labels: Mapping[str, PhotoLabel]) -> list[Query]:
+    """Keep the photos that show the toy the buyer received; all without labels."""
+    if not labels:
+        return list(queries)
+    return [
+        query
+        for query in queries
+        if (label := labels.get(query.photo)) is None or label.verdict == "same"
+    ]
+
+
+def blank_queries(labels: Mapping[str, PhotoLabel]) -> list[Query]:
+    """Return the labelled photos with no toy to recognise, as queries to reject.
+
+    None of them is ever a calibration query, so they test the thresholds fairly.
+    """
+    return [
+        Query(
+            photo=label.photo,
+            review_id=Path(label.photo).parent.name,
+            nm_id=label.product,
+            in_base=False,
+            sibling_in_base=False,
+            part="test",
+        )
+        for label in labels.values()
+        if label.verdict == "unusable"
     ]
 
 
 @dataclass(frozen=True)
 class Evaluation:
-    """Both parts of a split ranked, and the thresholds its calibration part chose."""
+    """Both parts of a split ranked, and the thresholds its calibration part chose.
+
+    Args:
+        calibration: The calibration photos that show the received toy.
+        test: The test photos that show the received toy.
+        thresholds: What the calibration photos chose.
+        no_toy: Labelled photos with no toy to recognise.
+    """
 
     calibration: list[RankedQuery]
     test: list[RankedQuery]
     thresholds: Thresholds
+    no_toy: list[RankedQuery]
+
+    def edges(self, thresholds: Thresholds | None = None) -> EdgeReport:
+        """Return how the test answers cope with several toys and with none."""
+        return edge_report(self.test, self.no_toy, thresholds or self.thresholds)
 
 
-def evaluate_split(searcher: Searcher, split: Split, root: Path) -> Evaluation:
+def evaluate_split(
+    searcher: Searcher,
+    split: Split,
+    root: Path,
+    labels: Mapping[str, PhotoLabel] | None = None,
+) -> Evaluation:
     """Rank both parts of the split and calibrate the thresholds on the first.
 
     Args:
         searcher: Searches the split's base.
         split: The labelled query photos.
         root: The data directory the query paths are relative to.
+        labels: Checked labels: photos that do not show the received toy are left
+            out, and those with no toy at all are checked apart.
     """
-    calibration = rank_queries(searcher, root, split.part("calibration"))
-    test = rank_queries(searcher, root, split.part("test"))
-    return Evaluation(calibration, test, calibrate(calibration))
+    labels = labels or {}
+    parts = (fair(split.part(name), labels) for name in ("calibration", "test"))
+    calibration, test = (rank_queries(searcher, root, part, labels) for part in parts)
+    no_toy = rank_queries(searcher, root, blank_queries(labels), labels)
+    return Evaluation(calibration, test, calibrate(calibration), no_toy)
 
 
 @dataclass(frozen=True)
@@ -208,6 +367,7 @@ def cross_validate(
     seeds: Iterable[int],
     *,
     base_size: int = 150,
+    labels: Mapping[str, PhotoLabel] | None = None,
 ) -> list[SplitRun]:
     """Evaluate the search on a fresh split, base and index for every seed.
 
@@ -218,6 +378,7 @@ def cross_validate(
         encoder: How photos become vectors; it embeds a photo shared by splits once.
         seeds: One split is sampled from each.
         base_size: How many cards go into each test base.
+        labels: Checked labels; photos that do not show the received toy are left out.
     """
     runs = []
     for seed in seeds:
@@ -226,7 +387,8 @@ def cross_validate(
         base = [card for card in cards if card.nm_id in in_base]
         reference = [layout.root / photo for photo in split.reference]
         index = build_index(base, layout, encoder, reference)
-        evaluation = evaluate_split(Searcher(encoder, index), split, layout.root)
+        searcher = Searcher(encoder, index)
+        evaluation = evaluate_split(searcher, split, layout.root, labels)
         run = SplitRun(
             seed,
             report(evaluation.calibration, evaluation.thresholds),

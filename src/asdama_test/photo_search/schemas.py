@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 from asdama_test.catalog.schemas import CatalogCard
 from asdama_test.matcher import Verdict
+from asdama_test.search import PhotoVerdict
 
 
 class Match(BaseModel):
@@ -22,15 +23,34 @@ class ToyBox(BaseModel):
     height: float
 
 
-class SearchAnswer(BaseModel):
-    """What a photo shows: one card, up to three look-alikes, or none."""
+class OtherToy(BaseModel):
+    """Another toy in the photo that matches cards of the test base."""
 
-    verdict: Verdict
+    verdict: Verdict = Field(description="Found, or ambiguous between several cards")
+    matches: list[Match] = Field(description="One card if found, up to three if not")
+    box: ToyBox | None = Field(description="Where the toy is in the photo")
+
+
+class SearchAnswer(BaseModel):
+    """What a photo shows: its main toy, other toys from the base, or nothing."""
+
+    verdict: PhotoVerdict = Field(
+        description="About the main toy; no_toy when the detector saw no toy at all"
+    )
     matches: list[Match] = Field(
         description="One card if found, up to three if ambiguous, none if not found"
     )
+    box: ToyBox | None = Field(
+        description="Where the main toy is; None when the whole photo matched best"
+    )
     nearest: Match | None = Field(
         description="The closest card when none is close enough to be the answer"
+    )
+    others: list[OtherToy] = Field(
+        description="Other toys in the photo that match cards of the test base"
+    )
+    unmatched: list[ToyBox] = Field(
+        description="Where the other toys are that match no card of the test base"
     )
     boxes: list[ToyBox] = Field(description="The toys found, most confident first")
     accept: float = Field(description="Lowest score counted as found")

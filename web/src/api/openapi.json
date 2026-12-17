@@ -409,6 +409,69 @@
         "title": "CheckedAnswer",
         "description": "The answer to a held-out photo, judged against the card the buyer received."
       },
+      "EdgeSummary": {
+        "properties": {
+          "single": {
+            "type": "integer",
+            "title": "Single",
+            "description": "Held-out photos of one toy alone"
+          },
+          "extra_items": {
+            "type": "number",
+            "title": "Extra Items",
+            "description": "Share of them given a made-up second toy"
+          },
+          "multi": {
+            "type": "integer",
+            "title": "Multi",
+            "description": "Held-out in-base photos with other toys beside"
+          },
+          "multi_found": {
+            "type": "number",
+            "title": "Multi Found",
+            "description": "Share of them whose card was answered"
+          },
+          "multi_items": {
+            "type": "number",
+            "title": "Multi Items",
+            "description": "Mean number of toys answered on them"
+          },
+          "no_toy": {
+            "type": "integer",
+            "title": "No Toy",
+            "description": "Photos with no toy to recognise"
+          },
+          "no_toy_quiet": {
+            "type": "number",
+            "title": "No Toy Quiet",
+            "description": "Share of them shown no card at all"
+          },
+          "no_toy_flagged": {
+            "type": "number",
+            "title": "No Toy Flagged",
+            "description": "Share of them reported as no toy"
+          },
+          "toy_flagged": {
+            "type": "number",
+            "title": "Toy Flagged",
+            "description": "Share of labelled photos of a toy wrongly reported as no toy"
+          }
+        },
+        "type": "object",
+        "required": [
+          "single",
+          "extra_items",
+          "multi",
+          "multi_found",
+          "multi_items",
+          "no_toy",
+          "no_toy_quiet",
+          "no_toy_flagged",
+          "toy_flagged"
+        ],
+        "title": "EdgeSummary",
+        "description": "How the search copes with photos of several toys and photos of none."
+      },
       "EvaluationSummary": {
         "properties": {
           "photos_in_base": {
@@ -471,6 +534,17 @@
             "type": "number",
             "title": "Score",
             "description": "Mean of the found and the rejected rates"
+          },
+          "edges": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EdgeSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Photos of several toys and of none; None without labels"
           }
         },
         "type": "object",
@@ -487,7 +561,8 @@
           "top3",
           "accept",
           "margin",
-          "score"
+          "score",
+          "edges"
         ],
         "title": "EvaluationSummary",
         "description": "How the search did on the held-out photos, as the evaluation measured it."
@@ -544,6 +619,41 @@
         "title": "Match",
         "description": "A card the photo may show, and how closely."
       },
+      "OtherToy": {
+        "properties": {
+          "verdict": {
+            "$ref": "#/components/schemas/Verdict",
+            "description": "Found, or ambiguous between several cards"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/Match"
+            },
+            "type": "array",
+            "title": "Matches",
+            "description": "One card if found, up to three if not"
+          },
+          "box": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToyBox"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the toy is in the photo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict",
+          "matches",
+          "box"
+        ],
+        "title": "OtherToy",
+        "description": "Another toy in the photo that matches cards of the test base."
+      },
       "Outcome": {
         "type": "string",
         "enum": [
@@ -556,6 +666,17 @@
         ],
         "title": "Outcome",
         "description": "How one answer compares with the truth."
+      },
+      "PhotoVerdict": {
+        "type": "string",
+        "enum": [
+          "found",
+          "ambiguous",
+          "not_found",
+          "no_toy"
+        ],
+        "title": "PhotoVerdict",
+        "description": "What a photo shows, as a whole."
       },
       "Problem": {
         "properties": {
@@ -590,6 +711,23 @@
             "title": "Sibling In Base",
             "description": "Whether a card of the same product group is in the test base"
           },
+          "scene": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "one_toy",
+                  "several_toys",
+                  "no_toy"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene",
+            "description": "What the photo shows, as two labelers saw it; None if unlabelled"
+          },
           "outcome": {
             "anyOf": [
               {
@@ -608,6 +746,7 @@
           "image_url",
           "truth",
           "sibling_in_base",
+          "scene",
           "outcome"
         ],
         "title": "ReviewPhoto",
@@ -616,7 +755,8 @@
       "SearchAnswer": {
         "properties": {
           "verdict": {
-            "$ref": "#/components/schemas/Verdict"
+            "$ref": "#/components/schemas/PhotoVerdict",
+            "description": "About the main toy; no_toy when the detector saw no toy at all"
           },
           "matches": {
             "items": {
@@ -625,6 +765,17 @@
             "type": "array",
             "title": "Matches",
             "description": "One card if found, up to three if ambiguous, none if not found"
+          },
+          "box": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToyBox"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the main toy is; None when the whole photo matched best"
           },
           "nearest": {
             "anyOf": [
@@ -636,6 +787,22 @@
               }
             ],
             "description": "The closest card when none is close enough to be the answer"
+          },
+          "others": {
+            "items": {
+              "$ref": "#/components/schemas/OtherToy"
+            },
+            "type": "array",
+            "title": "Others",
+            "description": "Other toys in the photo that match cards of the test base"
+          },
+          "unmatched": {
+            "items": {
+              "$ref": "#/components/schemas/ToyBox"
+            },
+            "type": "array",
+            "title": "Unmatched",
+            "description": "Where the other toys are that match no card of the test base"
           },
           "boxes": {
             "items": {
@@ -665,14 +832,17 @@
         "required": [
           "verdict",
           "matches",
+          "box",
           "nearest",
+          "others",
+          "unmatched",
           "boxes",
           "accept",
           "margin",
           "elapsed_ms"
         ],
         "title": "SearchAnswer",
-        "description": "What a photo shows: one card, up to three look-alikes, or none."
+        "description": "What a photo shows: its main toy, other toys from the base, or nothing."
       },
       "ToyBox": {
         "properties": {

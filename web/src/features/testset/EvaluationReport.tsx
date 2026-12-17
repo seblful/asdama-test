@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import type { Outcome } from "../../api/client";
+import type { EdgeSummary, Outcome } from "../../api/client";
 import { formatPercent, formatScore } from "../../lib/format";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { StatTile } from "../../ui/StatTile";
@@ -10,6 +10,40 @@ import { OutcomeBars } from "./OutcomeBars";
 import { IN_BASE, NOT_IN_BASE, OUTCOMES } from "./outcomes";
 import { PhotoThumb } from "./PhotoThumb";
 import { reviewPhotosQuery, summaryQuery } from "./queries";
+
+/** How the search copes with photos of several toys and photos of none. */
+function EdgeCases({ edges }: { edges: EdgeSummary }) {
+  return (
+    <section aria-labelledby="edges" className="space-y-4">
+      <div className="space-y-1">
+        <h2 id="edges" className="text-xl font-semibold tracking-tight">
+          Сложные фото
+        </h2>
+        <p className="text-zinc-500">
+          Покупатели снимают игрушку рядом с другими покупками, в пакете или
+          вовсе без неё. Каждое фото проверили два разметчика.
+        </p>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatTile
+          label="Несколько игрушек — купленная найдена"
+          value={formatPercent(edges.multi_found)}
+          hint={`из ${edges.multi} фото, где рядом другие игрушки; в ответе в среднем ${edges.multi_items.toFixed(1).replace(".", ",")} карточки`}
+        />
+        <StatTile
+          label="Одна игрушка — без лишних карточек"
+          value={formatPercent(1 - edges.extra_items)}
+          hint={`из ${edges.single} фото одной игрушки`}
+        />
+        <StatTile
+          label="Нет игрушки — карточка не показана"
+          value={formatPercent(edges.no_toy_quiet)}
+          hint={`из ${edges.no_toy} фото коробок, пакетов и размытых кадров`}
+        />
+      </div>
+    </section>
+  );
+}
 
 /** How the search did on every held-out photo, and each answer to look at. */
 export function EvaluationReport() {
@@ -79,6 +113,8 @@ export function EvaluationReport() {
           onSelect={(picked) => setOutcome(picked ?? "all")}
         />
       </section>
+
+      {totals.edges ? <EdgeCases edges={totals.edges} /> : null}
 
       <section aria-labelledby="gallery" className="space-y-5">
         <div className="space-y-1">

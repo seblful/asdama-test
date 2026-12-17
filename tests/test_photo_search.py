@@ -12,10 +12,17 @@ from tests.fakes import palette
 from tests.served import serve
 
 
-def upload(client: TestClient, color: tuple[int, int, int]) -> httpx2.Response:
-    """Post a one-colour PNG, as a browser posts a chosen file."""
+def upload(
+    client: TestClient,
+    color: tuple[int, int, int],
+    right: tuple[int, int, int] | None = None,
+) -> httpx2.Response:
+    """Post a PNG, as a browser posts a chosen file; `right` paints its right half."""
     buffer = BytesIO()
-    Image.new("RGB", (40, 20), color).save(buffer, format="PNG")
+    photo = Image.new("RGB", (40, 20), color)
+    if right:
+        photo.paste(right, (20, 0, 40, 20))
+    photo.save(buffer, format="PNG")
     files = {"photo": ("toy.png", buffer.getvalue(), "image/png")}
     return client.post("/api/search", files=files)
 
@@ -37,11 +44,28 @@ def test_photo_of_a_base_card_finds_that_card(evaluated: DataLayout) -> None:
     assert [match["card"]["nm_id"] for match in answer["matches"]] == [nm_id]
     assert answer["matches"][0]["card"]["title"] == f"Фигурка {nm_id}"
     assert answer["nearest"] is None
+    assert (answer["others"], answer["unmatched"]) == ([], [])
     assert answer["boxes"] == [
         {"left": 0, "top": 0, "width": 0.5, "height": 1},
         {"left": 0.5, "top": 0, "width": 0.5, "height": 1},
     ]
     assert answer["elapsed_ms"] >= 0
+
+
+def test_two_toys_of_the_base_are_two_answers(evaluated: DataLayout) -> None:
+    """Each toy of the photo gets its own card and its own box."""
+    first, second = Split.load(evaluated.split).base[:2]
+    colors = palette(12)
+
+    with serve(evaluated.root) as client:
+        answer = upload(client, colors[first - 1], colors[second - 1]).json()
+
+    assert answer["verdict"] == "found"
+    (other,) = answer["others"]
+    shown = [answer["matches"][0], other["matches"][0]]
+    assert sorted(match["card"]["nm_id"] for match in shown) == sorted([first, second])
+    assert other["verdict"] == "found"
+    assert {answer["box"]["left"], other["box"]["left"]} == {0, 0.5}
 
 
 def test_close_runners_up_make_the_answer_ambiguous(evaluated: DataLayout) -> None:

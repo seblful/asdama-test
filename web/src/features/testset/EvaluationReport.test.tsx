@@ -41,6 +41,32 @@ test("shows the headline numbers of the evaluation", async () => {
   expect(screen.getByText("86%")).toBeDefined();
 });
 
+test("shows how the hard photos went when they were labelled", async () => {
+  stubApi({
+    "GET /api/testset/summary": makeSummary({
+      edges: {
+        single: 120,
+        extra_items: 0.05,
+        multi: 20,
+        multi_found: 0.65,
+        multi_items: 1.4,
+        no_toy: 27,
+        no_toy_quiet: 0.81,
+        no_toy_flagged: 0.3,
+        toy_flagged: 0.01,
+      },
+    }),
+    "GET /api/testset": PHOTOS,
+  });
+
+  renderWithRouter(<EvaluationReport />);
+
+  expect(await screen.findByText("Сложные фото")).toBeDefined();
+  expect(screen.getByText("65%")).toBeDefined();
+  expect(screen.getByText("95%")).toBeDefined();
+  expect(screen.getByText("81%")).toBeDefined();
+});
+
 test("picking an outcome shows only its photos, each linking to its search", async () => {
   const user = userEvent.setup();
   stubApi({

@@ -23,24 +23,26 @@ from asdama_test.app import create_app
 from asdama_test.collect import collect as collect_dataset
 from asdama_test.dataset import Card, DataLayout, Review, read_jsonl
 from asdama_test.evaluate import (
+    EdgeReport,
     Outcome,
     RankedQuery,
     Report,
     SplitRun,
     evaluate_split,
-    judge,
+    judge_result,
     report,
 )
 from asdama_test.evaluate import cross_validate as cross_validate_splits
 from asdama_test.images import load_image
 from asdama_test.index import CatalogIndex
 from asdama_test.index import build_index as build_catalog_index
+from asdama_test.labels import read_labels
 from asdama_test.logging import get_logger, setup_logging
-from asdama_test.matcher import Candidate, Thresholds, Verdict, decide
+from asdama_test.matcher import Candidate, Thresholds, Verdict
 from asdama_test.ozon import OzonLayout, label_sheets
 from asdama_test.ozon import collect_ozon as collect_ozon_photos
 from asdama_test.preview import side_by_side
-from asdama_test.search import Searcher, SearchResult
+from asdama_test.search import PhotoVerdict, Searcher, SearchResult
 from asdama_test.settings import Settings
 from asdama_test.split import Split, make_split
 
@@ -54,11 +56,16 @@ console = Console()
 log = get_logger(__name__)
 
 _VERDICTS = {
-    Verdict.FOUND: "[bold green]Товар найден[/]",
-    Verdict.AMBIGUOUS: (
+    PhotoVerdict.FOUND: "[bold green]Товар найден[/]",
+    PhotoVerdict.AMBIGUOUS: (
         "[bold yellow]Точный товар не определён: подходят несколько карточек[/]"
     ),
-    Verdict.NOT_FOUND: "[bold red]Товар не найден в тестовой базе[/]",
+    PhotoVerdict.NOT_FOUND: "[bold red]Товар не найден в тестовой базе[/]",
+    PhotoVerdict.NO_TOY: "[bold red]Игрушек на фото не найдено[/]",
+}
+_OTHER_TOY = {
+    Verdict.FOUND: "[green]Ещё одна игрушка на фото — найдена:[/]",
+    Verdict.AMBIGUOUS: "[yellow]Ещё одна игрушка на фото — подходят несколько:[/]",
 }
 
 
@@ -210,6 +217,7 @@ def search(
     for photo in photos:
         result = searcher.search(load_image(photo), thresholds)
         shown = _print_answer(photo, result, cards, layout)
+        shown += tuple(c for toy in result.others for c in toy.decision.candidates)
         if show:
             previews = [
                 (layout.card_photos(cards[c.nm_id])[0], f"{c.nm_id}  {c.score:.2f}")
@@ -222,13 +230,31 @@ def search(
 def _print_answer(
     photo: Path, result: SearchResult, cards: Mapping[int, Card], layout: DataLayout
 ) -> tuple[Candidate, ...]:
-    """Print the verdict and the cards behind it; return the cards printed."""
+    """Print the verdict on each toy and the cards behind it.
+
+    Returns the cards of the main toy: the answer, or the nearest card if none is.
+    """
     console.rule(escape(photo.as_posix()))
-    console.print(_VERDICTS[result.decision.verdict])
-    shown = result.decision.candidates
-    if not shown:
+    console.print(_VERDICTS[result.verdict])
+    shown = result.main.decision.candidates
+    if not shown and result.verdict is PhotoVerdict.NOT_FOUND:
         console.print("[dim]Ближайшая карточка, ниже порога:[/]")
-        shown = tuple(result.ranking[:1])
+        shown = result.main.ranking[:1]
+    _print_cards(shown, cards, layout)
+    for toy in result.others:
+        console.print(_OTHER_TOY[toy.decision.verdict])
+        _print_cards(toy.decision.candidates, cards, layout)
+    if result.unmatched:
+        console.print(
+            f"[dim]Ещё игрушек на фото, не похожих ни на одну карточку базы: "
+            f"{len(result.unmatched)}[/]"
+        )
+    return shown
+
+
+def _print_cards(
+    shown: Sequence[Candidate], cards: Mapping[int, Card], layout: DataLayout
+) -> None:
     for rank, candidate in enumerate(shown, 1):
         card = cards[candidate.nm_id]
         # soft_wrap leaves long links and paths whole, so they stay clickable.
@@ -238,7 +264,6 @@ def _print_answer(
         console.print(
             f"   Фото:    {layout.card_photos(card)[0].as_posix()}", soft_wrap=True
         )
-    return shown
 
 
 @app.command()
@@ -292,7 +317,8 @@ def evaluate() -> None:
     settings = configure()
     layout = DataLayout(settings.data.dir)
     sampled = Split.load(layout.split)
-    evaluation = evaluate_split(_searcher(settings), sampled, layout.root)
+    labels = read_labels(layout.labels)
+    evaluation = evaluate_split(_searcher(settings), sampled, layout.root, labels)
     tuned = evaluation.thresholds
     reports = {
         "calibration (tuned)": report(evaluation.calibration, tuned),
@@ -300,16 +326,22 @@ def evaluate() -> None:
         "test (settings)": report(evaluation.test, _thresholds(settings)),
     }
     console.print(_report_table(reports))
+    edges = evaluation.edges()
+    if labels:
+        console.print(_edge_table(edges))
     console.print(
         f"Подобранные пороги: ASDAMA_TEST_MATCH__ACCEPT={tuned.accept} "
         f"ASDAMA_TEST_MATCH__MARGIN={tuned.margin}"
     )
-    summary = {name: _report_json(r) for name, r in reports.items()}
+    summary: dict[str, object] = {name: _report_json(r) for name, r in reports.items()}
+    summary["labelled"] = bool(labels)
+    summary["edge cases (tuned)"] = asdict(edges)
     layout.results.mkdir(parents=True, exist_ok=True)
     (layout.results / "evaluation.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
-    _write_answers(layout.results / "evaluation.csv", evaluation.test, tuned)
+    answers = [*evaluation.test, *evaluation.no_toy]
+    _write_answers(layout.results / "evaluation.csv", answers, tuned)
 
 
 @app.command("cross-validate")
@@ -334,6 +366,7 @@ def cross_validate(
         encoder,
         range(seeds),
         base_size=base_size,
+        labels=read_labels(layout.labels),
     )
     console.print(_runs_table(runs))
     tests = [_metrics(run.test) for run in runs]
@@ -375,16 +408,17 @@ def _write_answers(
             ]
         )
         for r in ranked:
-            decision = decide(r.ranking, thresholds)
+            result = r.answer(thresholds)
+            shown = [c for toy in result.answers for c in toy.decision.candidates]
             writer.writerow(
                 [
                     r.query.photo,
                     r.query.nm_id,
                     r.query.in_base,
                     r.query.sibling_in_base,
-                    decision.verdict.value,
-                    " ".join(str(c.nm_id) for c in decision.candidates),
-                    judge(r.query, decision).value,
+                    result.verdict.value,
+                    " ".join(str(c.nm_id) for c in shown),
+                    judge_result(r.query, result).value,
                 ]
             )
 
@@ -470,6 +504,29 @@ def _metrics(r: Report) -> dict[str, float]:
     """Return the report's numbers that average across splits."""
     rates = {outcome.value: r.rate(outcome) for outcome in Outcome}
     return {"score": r.score, "top1": r.top1, "top3": r.top3, **rates}
+
+
+def _edge_table(edges: EdgeReport) -> Table:
+    table = Table("", "фото", "доля", title="Несколько игрушек на фото и ни одной")
+    table.add_row(
+        "одна игрушка: добавлена лишняя", str(edges.single), f"{edges.extra_items:.0%}"
+    )
+    table.add_row(
+        "несколько игрушек: купленная среди ответов",
+        str(edges.multi),
+        f"{edges.multi_found:.0%}",
+    )
+    table.add_row("несколько игрушек: игрушек в ответе", "", f"{edges.multi_items:.1f}")
+    table.add_row(
+        "нет игрушки: ни одной карточки", str(edges.no_toy), f"{edges.no_toy_quiet:.0%}"
+    )
+    table.add_row("нет игрушки: так и сказано", "", f"{edges.no_toy_flagged:.0%}")
+    table.add_row(
+        "есть игрушка: сказано, что нет",
+        str(edges.single + edges.multi),
+        f"{edges.toy_flagged:.0%}",
+    )
+    return table
 
 
 def _report_json(r: Report) -> dict[str, object]:

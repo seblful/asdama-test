@@ -4,14 +4,43 @@ import { SegmentedControl } from "../../ui/SegmentedControl";
 import { interleaveByCard } from "./order";
 import { PhotoThumb } from "./PhotoThumb";
 
-type Filter = "all" | "in" | "out";
+type Filter = "all" | "in" | "out" | "several" | "blank";
 
 const FIRST_ROWS = 24;
 const PLACEHOLDERS = Array.from({ length: 16 }, (_, i) => `photo-${i}`);
 
-/** A buyer's photo is in the filter when its card is, or is not, in the base. */
+/** A buyer's photo is in the filter by its card's place in the base, or by its scene. */
 function passes(photo: ReviewPhoto, filter: Filter): boolean {
-  return filter === "all" || photo.truth.in_base === (filter === "in");
+  switch (filter) {
+    case "all":
+      return true;
+    case "several":
+      return photo.scene === "several_toys";
+    case "blank":
+      return photo.scene === "no_toy";
+    default:
+      return (
+        photo.scene !== "no_toy" && photo.truth.in_base === (filter === "in")
+      );
+  }
+}
+
+/** What the corner badge of a photo says: no toy, or whether its card is in the base. */
+function badgeText(photo: ReviewPhoto): string {
+  if (photo.scene === "no_toy") {
+    return "нет игрушки";
+  }
+  return photo.truth.in_base ? "в базе" : "нет в базе";
+}
+
+/** How a photo is read out: its card, and what a right answer for it is. */
+function describe(photo: ReviewPhoto): string {
+  if (photo.scene === "no_toy") {
+    return `${photo.truth.title} — на фото нет игрушки`;
+  }
+  return `${photo.truth.title} — ${
+    photo.truth.in_base ? "товар есть в базе" : "товара нет в базе"
+  }`;
 }
 
 /** The held-out buyer photos to search with, split by whether their toy is in the base. */
@@ -29,7 +58,8 @@ export function ReviewPhotoPicker({
   const ordered = useMemo(() => interleaveByCard(photos ?? []), [photos]);
   const filtered = ordered.filter((photo) => passes(photo, filter));
   const shown = expanded ? filtered : filtered.slice(0, FIRST_ROWS);
-  const inBase = ordered.filter((photo) => photo.truth.in_base).length;
+  const count = (key: Filter) =>
+    ordered.filter((photo) => passes(photo, key)).length;
 
   return (
     <section aria-labelledby="review-photos" className="space-y-5">
@@ -44,7 +74,8 @@ export function ReviewPhotoPicker({
           <p className="text-zinc-500">
             Живые фото из отзывов на Wildberries. В базу они не входят и при
             настройке не использовались; для каждого известно, какой товар
-            получил покупатель.
+            получил покупатель, а два разметчика проверили, что на фото: одна
+            игрушка, несколько или ни одной.
           </p>
         </div>
         <SegmentedControl
@@ -56,12 +87,14 @@ export function ReviewPhotoPicker({
           }}
           segments={[
             { value: "all", label: "Все", count: ordered.length },
-            { value: "in", label: "В базе", count: inBase },
+            { value: "in", label: "В базе", count: count("in") },
+            { value: "out", label: "Нет в базе", count: count("out") },
             {
-              value: "out",
-              label: "Нет в базе",
-              count: ordered.length - inBase,
+              value: "several",
+              label: "Несколько игрушек",
+              count: count("several"),
             },
+            { value: "blank", label: "Без игрушки", count: count("blank") },
           ]}
         />
       </div>
@@ -79,11 +112,7 @@ export function ReviewPhotoPicker({
                   type="button"
                   onClick={() => onSelect(photo)}
                   aria-pressed={photo.id === selectedId}
-                  aria-label={`${photo.truth.title} — ${
-                    photo.truth.in_base
-                      ? "товар есть в базе"
-                      : "товара нет в базе"
-                  }`}
+                  aria-label={describe(photo)}
                   className="group block w-full rounded-2xl"
                 >
                   <PhotoThumb
@@ -91,7 +120,7 @@ export function ReviewPhotoPicker({
                     selected={photo.id === selectedId}
                     badge={
                       <span className="rounded-lg bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700 shadow-sm backdrop-blur">
-                        {photo.truth.in_base ? "в базе" : "нет в базе"}
+                        {badgeText(photo)}
                       </span>
                     }
                   />

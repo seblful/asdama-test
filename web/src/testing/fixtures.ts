@@ -29,7 +29,10 @@ export function makeAnswer(
   return {
     verdict: "found",
     matches: [{ card: makeCard(), score: 0.17 }],
+    box: { left: 0.1, top: 0.2, width: 0.5, height: 0.6 },
     nearest: null,
+    others: [],
+    unmatched: [],
     boxes: [{ left: 0.1, top: 0.2, width: 0.5, height: 0.6 }],
     accept: 0.1564,
     margin: 0.1,
@@ -46,6 +49,7 @@ export function makePhoto(overrides: Partial<ReviewPhoto> = {}): ReviewPhoto {
     image_url: `/api/testset/${id}/image`,
     truth: makeCard(),
     sibling_in_base: false,
+    scene: "one_toy",
     outcome: "exact",
     ...overrides,
   };
@@ -81,6 +85,7 @@ export function makeSummary(
     accept: 0.1564,
     margin: 0.1,
     score: 0.7097,
+    edges: null,
     ...overrides,
   };
 }

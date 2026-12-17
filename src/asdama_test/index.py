@@ -47,12 +47,21 @@ class CatalogIndex:
     hubness: np.ndarray
     embedder: str
 
+    def view_similarities(self, queries: np.ndarray) -> np.ndarray:
+        """Return, for each of the query's views, each card's best cosine similarity."""
+        scores = np.full((len(queries), len(self.nm_ids)), -np.inf, dtype=np.float32)
+        for row, per_vector in enumerate(queries @ self.vectors.T):
+            np.maximum.at(scores[row], self.owners, per_vector)
+        return scores
+
     def similarities(self, queries: np.ndarray) -> np.ndarray:
         """Return each card's best cosine similarity to any of the query's views."""
-        best_per_vector = (queries @ self.vectors.T).max(axis=0)
-        scores = np.full(len(self.nm_ids), -np.inf, dtype=np.float32)
-        np.maximum.at(scores, self.owners, best_per_vector)
-        return scores
+        return self.view_similarities(queries).max(axis=0)
+
+    def best_view(self, queries: np.ndarray, nm_id: int) -> int:
+        """Return which of the query's views matches the card most closely."""
+        card = self.nm_ids.index(nm_id)
+        return int(self.view_similarities(queries)[:, card].argmax())
 
     def rank(self, queries: np.ndarray, top_k: int = 10) -> list[Candidate]:
         """Rank cards by their CSLS score against the query's views.

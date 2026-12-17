@@ -50,3 +50,20 @@ test("a click picks the photo and marks it chosen", async () => {
       .getAttribute("aria-pressed"),
   ).toBe("true");
 });
+
+test("filters the hard photos: several toys, or none at all", async () => {
+  const user = userEvent.setup();
+  const photos = [
+    makePhoto({ id: "a", scene: "several_toys" }),
+    makePhoto({ id: "b", scene: "no_toy" }),
+    makePhoto({ id: "c" }),
+  ];
+  render(<ReviewPhotoPicker photos={photos} onSelect={vi.fn()} />);
+
+  await user.click(screen.getByRole("button", { name: "Без игрушки 1" }));
+  expect(screen.getAllByText("нет игрушки")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Несколько игрушек 1" }));
+  expect(screen.getAllByRole("img")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "В базе 2" }));
+  expect(screen.getAllByText("в базе")).toHaveLength(2);
+});

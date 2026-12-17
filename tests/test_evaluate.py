@@ -7,12 +7,17 @@ import pytest
 from asdama_test.evaluate import (
     Outcome,
     RankedQuery,
+    blank_queries,
     calibrate,
     cross_validate,
+    edge_report,
+    fair,
     judge,
     report,
 )
+from asdama_test.labels import PhotoLabel
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict
+from asdama_test.search import PhotoRanking, ToyRanking
 from asdama_test.split import Query
 from asdama_test.vision import PhotoEncoder
 from tests.fakes import ColorEmbedder, make_card, make_review, palette, write_dataset
@@ -52,14 +57,22 @@ def test_judge(in_base: bool, answer: Decision, outcome: Outcome) -> None:
     assert judge(query(1, in_base=in_base), answer) is outcome
 
 
+def test_judge_counts_the_received_card_shown_as_another_toy() -> None:
+    """A photo answered toy by toy is found when any toy shows the received card."""
+    main, other = decision(Verdict.FOUND, 2), decision(Verdict.AMBIGUOUS, 3, 1)
+
+    assert judge(query(1, in_base=True), main, [other]) is Outcome.AMBIGUOUS_HIT
+    assert judge(query(1, in_base=False), main, [other]) is Outcome.FALSE_MATCH
+
+
 def ranked(nm_id: int, scores: tuple[float, ...], *, in_base: bool) -> RankedQuery:
     """Build a query whose ranking puts card `nm_id` first when it is in the base."""
     others = (nm for nm in range(100, 200) if nm != nm_id)
     first = nm_id if in_base else next(others)
     ids = [first, *(next(others) for _ in scores[1:])]
-    return RankedQuery(
-        query(nm_id, in_base=in_base), tuple(map(Candidate, ids, scores, strict=True))
-    )
+    candidates = tuple(map(Candidate, ids, scores, strict=True))
+    whole = PhotoRanking(ToyRanking(None, candidates), (), (), detector_ran=False)
+    return RankedQuery(query(nm_id, in_base=in_base), whole)
 
 
 def test_report_counts_outcomes_and_retrieval() -> None:
@@ -116,3 +129,64 @@ def test_cross_validation_evaluates_one_split_per_seed(tmp_path: Path) -> None:
     assert all(run.test.in_base and run.test.not_in_base for run in runs)
     # Each toy has a colour of its own, so the right card always comes first.
     assert all(run.test.top1 == 1 for run in runs)
+
+
+def label(photo: str, verdict: str = "same", *, other_toys: bool = False) -> PhotoLabel:
+    """Build a checked label of a photo of card 1."""
+    return PhotoLabel.model_validate(
+        {
+            "photo": photo,
+            "product": 1,
+            "verdict": verdict,
+            "packaged": False,
+            "other_toys": other_toys,
+            "agreed": True,
+        }
+    )
+
+
+def test_fair_keeps_photos_of_the_received_toy() -> None:
+    """Photos of another toy or of no toy are not fair queries; unlabelled ones are."""
+    queries = [query(nm, in_base=True) for nm in (1, 2, 3, 4)]
+    labels = {
+        "1.webp": label("1.webp"),
+        "2.webp": label("2.webp", "different"),
+        "3.webp": label("3.webp", "unusable"),
+    }
+
+    assert [q.nm_id for q in fair(queries, labels)] == [1, 4]
+    assert fair(queries, {}) == queries
+
+
+def test_blank_queries_are_photos_with_no_toy_to_find() -> None:
+    """Every unusable photo becomes a query that must find nothing."""
+    labels = {
+        "raw/r1/0.webp": label("raw/r1/0.webp", "unusable"),
+        "raw/r2/0.webp": label("raw/r2/0.webp"),
+    }
+
+    (blank,) = blank_queries(labels)
+
+    assert (blank.photo, blank.review_id) == ("raw/r1/0.webp", "r1")
+    assert not blank.in_base
+
+
+def with_label(r: RankedQuery, photo_label: PhotoLabel) -> RankedQuery:
+    """Attach a checked label to a ranked query."""
+    return RankedQuery(r.query, r.ranked, photo_label)
+
+
+def test_edge_report_judges_several_toys_and_none() -> None:
+    """Shares are of labelled photos: found among the toys, quiet when blank."""
+    crowded = label("a", other_toys=True)
+    found = with_label(ranked(1, (0.9, 0.2), in_base=True), crowded)
+    missed = with_label(ranked(2, (0.3, 0.2), in_base=True), crowded)
+    alone = with_label(ranked(3, (0.9, 0.2), in_base=True), label("c"))
+    blank = ranked(4, (0.3, 0.2), in_base=False)
+
+    edges = edge_report([found, missed, alone], [blank], Thresholds(0.5, 0.05))
+
+    assert (edges.multi, edges.multi_found, edges.multi_items) == (2, 0.5, 0.5)
+    assert (edges.single, edges.extra_items) == (1, 0.0)
+    assert (edges.no_toy, edges.no_toy_quiet, edges.no_toy_flagged) == (1, 1.0, 0.0)
+    assert edges.toy_flagged == 0.0

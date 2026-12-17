@@ -1,4 +1,4 @@
-"""Tests for finding one photo's toy in the catalog index."""
+"""Tests for finding the toys of a photo in the catalog index."""
 
 from pathlib import Path
 
@@ -6,38 +6,186 @@ import pytest
 from PIL import Image
 
 from asdama_test.dataset import DataLayout
+from asdama_test.images import Box
 from asdama_test.index import build_index
-from asdama_test.matcher import Thresholds, Verdict
-from asdama_test.search import Searcher
-from asdama_test.vision import PhotoEncoder
+from asdama_test.matcher import Candidate, Thresholds, Verdict
+from asdama_test.search import (
+    PhotoRanking,
+    PhotoVerdict,
+    Searcher,
+    ToyRanking,
+    answer,
+    distinct_toys,
+)
+from asdama_test.vision import PhotoEncoder, ToyDetector
 from tests.fakes import ColorEmbedder, HalvesDetector, make_card, save_photo
 
-RED, BLUE = (255, 0, 0), (0, 0, 255)
+RED, BLUE, GREEN = (255, 0, 0), (0, 0, 255), (0, 255, 0)
+LOOSE = Thresholds(0, 0.1)
+
+
+class BlindDetector:
+    """A detector that never sees a toy."""
+
+    def boxes(self, image: Image.Image) -> list[Box]:
+        """Return no boxes."""
+        return []
+
+
+def searcher_with(tmp_path: Path, detector: ToyDetector | None) -> Searcher:
+    """Index a red card and a blue card, searched with `detector`."""
+    layout = DataLayout(tmp_path)
+    save_photo(layout.card_photo(1, 1), RED)
+    save_photo(layout.card_photo(2, 1), BLUE)
+    encoder = PhotoEncoder(ColorEmbedder(), detector)
+    return Searcher(encoder, build_index([make_card(1), make_card(2)], layout, encoder))
 
 
 @pytest.fixture
 def searcher(tmp_path: Path) -> Searcher:
-    """Index a red card and a blue card, with a detector that finds two toys."""
-    layout = DataLayout(tmp_path)
-    save_photo(layout.card_photo(1, 1), RED)
-    save_photo(layout.card_photo(2, 1), BLUE)
-    encoder = PhotoEncoder(ColorEmbedder(), HalvesDetector())
-    return Searcher(encoder, build_index([make_card(1), make_card(2)], layout, encoder))
+    """Search with a detector that finds two toys: the halves of the photo."""
+    return searcher_with(tmp_path, HalvesDetector())
+
+
+def two_toys(left: tuple[int, int, int], right: tuple[int, int, int]) -> Image.Image:
+    """Return a photo whose halves show toys of two colours."""
+    photo = Image.new("RGB", (40, 20), left)
+    photo.paste(right, (20, 0, 40, 20))
+    return photo
 
 
 def test_search_finds_the_card_and_where_the_toys_are(searcher: Searcher) -> None:
     """A photo of the red toy finds the red card and reports the detector's boxes."""
-    result = searcher.search(Image.new("RGB", (40, 20), RED), Thresholds(0, 0.1))
+    result = searcher.search(Image.new("RGB", (40, 20), RED), LOOSE)
 
-    assert result.decision.verdict is Verdict.FOUND
-    assert [c.nm_id for c in result.decision.candidates] == [1]
-    assert [c.nm_id for c in result.ranking] == [1, 2]
+    assert result.verdict is PhotoVerdict.FOUND
+    assert [c.nm_id for c in result.main.decision.candidates] == [1]
+    assert [c.nm_id for c in result.main.ranking] == [1, 2]
     assert result.boxes == ((0, 0, 20, 20), (20, 0, 40, 20))
+    assert (result.others, result.unmatched) == ((), ())
 
 
 def test_search_below_the_threshold_finds_nothing(searcher: Searcher) -> None:
     """The ranking is kept even when no card is close enough to be the answer."""
     result = searcher.search(Image.new("RGB", (40, 20), RED), Thresholds(4, 0.1))
 
-    assert result.decision.verdict is Verdict.NOT_FOUND
-    assert result.ranking[0].nm_id == 1
+    assert result.verdict is PhotoVerdict.NOT_FOUND
+    assert result.main.ranking[0].nm_id == 1
+    assert result.answers == ()
+
+
+def test_two_different_toys_get_a_card_each(searcher: Searcher) -> None:
+    """A red and a blue toy are two answers, not one answer torn between two cards."""
+    result = searcher.search(two_toys(RED, BLUE), LOOSE)
+
+    assert result.verdict is PhotoVerdict.FOUND
+    cards = [toy.decision.candidates for toy in result.answers]
+    assert sorted(c.nm_id for found in cards for c in found) == [1, 2]
+    assert all(toy.decision.verdict is Verdict.FOUND for toy in result.answers)
+    assert {toy.box for toy in result.answers} == {(0, 0, 20, 20), (20, 0, 40, 20)}
+
+
+def test_a_photo_without_a_toy_says_so(tmp_path: Path) -> None:
+    """A detector that sees nothing and a photo that matches nothing mean no toy."""
+    result = searcher_with(tmp_path, BlindDetector()).search(
+        Image.new("RGB", (40, 20), GREEN), Thresholds(4, 0.1)
+    )
+
+    assert result.verdict is PhotoVerdict.NO_TOY
+    assert result.answers == ()
+
+
+def test_without_a_detector_nothing_is_claimed_about_toys(tmp_path: Path) -> None:
+    """With no detector looking, a photo that matches nothing is only not found."""
+    result = searcher_with(tmp_path, None).search(
+        Image.new("RGB", (40, 20), GREEN), Thresholds(4, 0.1)
+    )
+
+    assert result.verdict is PhotoVerdict.NOT_FOUND
+
+
+def test_a_toy_found_without_a_detector_is_found(tmp_path: Path) -> None:
+    """The whole photo can match a card even when the detector sees no toy."""
+    result = searcher_with(tmp_path, BlindDetector()).search(
+        Image.new("RGB", (40, 20), RED), LOOSE
+    )
+
+    assert result.verdict is PhotoVerdict.FOUND
+    assert result.main.box is None
+
+
+@pytest.mark.parametrize(
+    ("boxes", "kept"),
+    [
+        ([(0, 0, 10, 10), (20, 0, 30, 10)], [(0, 0, 10, 10), (20, 0, 30, 10)]),
+        # A box around two toys frames the group, not a toy.
+        (
+            [(0, 0, 30, 10), (0, 0, 10, 10), (20, 0, 30, 10)],
+            [(0, 0, 10, 10), (20, 0, 30, 10)],
+        ),
+        # A box inside a single other box frames a part of that toy.
+        ([(0, 0, 30, 30), (5, 5, 10, 10)], [(0, 0, 30, 30)]),
+        ([], []),
+    ],
+)
+def test_distinct_toys(boxes: list[Box], kept: list[Box]) -> None:
+    """Groups and parts are dropped; separate toys are kept in order."""
+    assert distinct_toys(boxes) == kept
+
+
+def ranking(*pairs: tuple[int, float]) -> tuple[Candidate, ...]:
+    """Build a ranking from (card, score) pairs."""
+    return tuple(Candidate(nm_id, score) for nm_id, score in pairs)
+
+
+def test_a_rival_that_is_another_toy_leaves_the_main_answer() -> None:
+    """The main toy was torn between cards 1 and 2, but card 2 is the other toy."""
+    ranked = PhotoRanking(
+        main=ToyRanking((0, 0, 10, 10), ranking((1, 0.9), (2, 0.88), (3, 0.1))),
+        toys=(ToyRanking((20, 0, 30, 10), ranking((2, 0.8), (1, 0.2))),),
+        boxes=((0, 0, 10, 10), (20, 0, 30, 10)),
+        detector_ran=True,
+    )
+
+    result = answer(ranked, Thresholds(0.5, 0.05))
+
+    assert result.main.decision.verdict is Verdict.FOUND
+    assert [c.nm_id for c in result.main.decision.candidates] == [1]
+    assert [toy.decision.candidates[0].nm_id for toy in result.others] == [2]
+
+
+def test_a_toy_found_alone_leads_when_the_photo_matches_nothing() -> None:
+    """Other toys can dilute the photo's match; the toy that matches leads."""
+    ranked = PhotoRanking(
+        main=ToyRanking((0, 0, 10, 10), ranking((1, 0.3))),
+        toys=(
+            ToyRanking((20, 0, 30, 10), ranking((2, 0.7), (1, 0.1))),
+            ToyRanking((40, 0, 50, 10), ranking((3, 0.2))),
+        ),
+        boxes=((0, 0, 10, 10), (20, 0, 30, 10), (40, 0, 50, 10)),
+        detector_ran=True,
+    )
+
+    result = answer(ranked, Thresholds(0.5, 0.05))
+
+    assert result.verdict is PhotoVerdict.FOUND
+    assert result.main.box == (20, 0, 30, 10)
+    assert result.others == ()
+    assert result.unmatched == ((0, 0, 10, 10), (40, 0, 50, 10))
+
+
+def test_the_same_card_twice_is_one_answer() -> None:
+    """Two toys whose best card is the main toy's add nothing new."""
+    ranked = PhotoRanking(
+        main=ToyRanking(None, ranking((1, 0.9))),
+        toys=(
+            ToyRanking((0, 0, 10, 10), ranking((1, 0.8))),
+            ToyRanking((20, 0, 30, 10), ranking((1, 0.7))),
+        ),
+        boxes=((0, 0, 10, 10), (20, 0, 30, 10)),
+        detector_ran=True,
+    )
+
+    result = answer(ranked, Thresholds(0.5, 0.05))
+
+    assert (len(result.answers), result.unmatched) == (1, ())

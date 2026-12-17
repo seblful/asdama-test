@@ -2,8 +2,17 @@ import type { CheckedAnswer } from "../../api/client";
 import { StatusIcon } from "../../ui/StatusIcon";
 import { OUTCOMES } from "../testset/outcomes";
 
+/** The outcome of a photo with no toy, which no card can be right for. */
+const NO_TOY_VERDICTS = {
+  quiet: "Ответ верный: на фото нет игрушки, и карточка не показана",
+  shown: "Ошибка: на фото нет игрушки, но показана карточка",
+} as const;
+
 /** Where the buyer's card is relative to the base, which says what a right answer is. */
 function whereTheCardIs({ photo }: CheckedAnswer): string {
+  if (photo.scene === "no_toy") {
+    return "но на фото игрушки не видно — верный ответ: ничего не показывать";
+  }
   if (photo.truth.in_base) {
     return "есть в тестовой базе";
   }
@@ -14,7 +23,11 @@ function whereTheCardIs({ photo }: CheckedAnswer): string {
 
 /** The answer to a buyer's photo, checked against the card the buyer received. */
 export function TruthCheck({ checked }: { checked: CheckedAnswer }) {
-  const { tone, verdict } = OUTCOMES[checked.outcome];
+  const { tone } = OUTCOMES[checked.outcome];
+  const blank = checked.photo.scene === "no_toy";
+  const verdict = blank
+    ? NO_TOY_VERDICTS[checked.outcome === "rejected" ? "quiet" : "shown"]
+    : OUTCOMES[checked.outcome].verdict;
   const truth = checked.photo.truth;
   return (
     <section
@@ -47,6 +60,11 @@ export function TruthCheck({ checked }: { checked: CheckedAnswer }) {
           <p className="mt-1 text-zinc-500">
             Артикул {truth.nm_id} · {whereTheCardIs(checked)}
           </p>
+          {checked.photo.scene === "several_toys" ? (
+            <p className="mt-1 text-zinc-500">
+              На фото рядом есть и другие игрушки.
+            </p>
+          ) : null}
         </div>
       </div>
     </section>

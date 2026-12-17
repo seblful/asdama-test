@@ -4,12 +4,14 @@ import { expect, test, vi } from "vitest";
 import { makeAnswer, makeCard } from "../../testing/fixtures";
 import { AnswerPanel } from "./AnswerPanel";
 
-test("before a search, lists the three possible answers", () => {
+test("before a search, lists the possible answers", () => {
   render(<AnswerPanel pending={false} />);
 
   expect(screen.getByText("Товар найден")).toBeDefined();
   expect(screen.getByText("Точный товар не определён")).toBeDefined();
   expect(screen.getByText("Товар не найден в тестовой базе")).toBeDefined();
+  expect(screen.getByText("Игрушек на фото не найдено")).toBeDefined();
+  expect(screen.getByText("На фото несколько игрушек")).toBeDefined();
 });
 
 test("a found toy shows its one card", () => {
@@ -78,4 +80,47 @@ test("while searching, says what it is doing", () => {
     screen.getByRole("progressbar", { name: "Ищем игрушку" }),
   ).toBeDefined();
   expect(screen.queryByText("Товар найден")).toBeNull();
+});
+
+test("several toys of the base get a numbered card each", () => {
+  const answer = makeAnswer({
+    others: [
+      {
+        verdict: "ambiguous",
+        matches: [2, 3].map((nm) => ({
+          card: makeCard({ nm_id: nm, title: `фигурка ${nm}` }),
+          score: 0.15,
+        })),
+        box: { left: 0.5, top: 0, width: 0.5, height: 1 },
+      },
+    ],
+    unmatched: [{ left: 0.8, top: 0.8, width: 0.2, height: 0.2 }],
+  });
+
+  render(<AnswerPanel pending={false} answer={answer} />);
+
+  expect(screen.getByText(/для каждой своя карточка/)).toBeDefined();
+  expect(screen.getByText("Игрушка 1 — найдена")).toBeDefined();
+  expect(screen.getByText("Игрушка 2 — точно не определена")).toBeDefined();
+  expect(screen.getAllByRole("article")).toHaveLength(3);
+  expect(
+    screen.getByText(/Ещё 1 игрушка не похожа ни на одну карточку/),
+  ).toBeDefined();
+  expect(screen.getByText(/На фото 3 игрушки/)).toBeDefined();
+});
+
+test("a photo without a toy says so and shows no card", () => {
+  const answer = makeAnswer({
+    verdict: "no_toy",
+    matches: [],
+    box: null,
+    boxes: [],
+  });
+
+  render(<AnswerPanel pending={false} answer={answer} />);
+
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+    "Игрушек на фото не найдено",
+  );
+  expect(screen.queryAllByRole("article")).toHaveLength(0);
 });

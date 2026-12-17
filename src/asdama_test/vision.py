@@ -113,7 +113,7 @@ class Cropper:
         device: str,
         *,
         threshold: float = 0.3,
-        max_crops: int = 3,
+        max_crops: int = 5,
         resolution: int = 400,
     ) -> None:
         self._device = resolve_device(device)
@@ -172,23 +172,38 @@ def _useful_boxes(
 
 
 @dataclass(frozen=True)
+class EncodedImage:
+    """The vectors of one photo's views, each tagged with the box it shows.
+
+    Args:
+        vectors: Unit-length rows, one per view.
+        views: For each row, the toy box it was cut from; None is the whole photo.
+    """
+
+    vectors: np.ndarray
+    views: tuple[Box | None, ...]
+
+    @property
+    def boxes(self) -> tuple[Box, ...]:
+        """Return the detected toys, most confident first."""
+        return tuple(view for view in self.views if view is not None)
+
+
+@dataclass(frozen=True)
 class EncodedPhotos:
     """Vectors of several photos, each row tagged with the photo it came from."""
 
     vectors: np.ndarray
     owners: np.ndarray
+    views: tuple[tuple[Box | None, ...], ...]
 
     def of(self, photo: int) -> np.ndarray:
         """Return the vectors of one photo's views."""
         return self.vectors[self.owners == photo]
 
-
-@dataclass(frozen=True)
-class EncodedImage:
-    """The vectors of one photo's views, and where the toys in it were found."""
-
-    vectors: np.ndarray
-    boxes: tuple[Box, ...]
+    def image(self, photo: int) -> EncodedImage:
+        """Return one photo's vectors with the box each of them shows."""
+        return EncodedImage(self.of(photo), self.views[photo])
 
 
 class PhotoEncoder:
@@ -209,25 +224,36 @@ class PhotoEncoder:
         self.embedder = embedder
         self._cropper = cropper
         self._views = views
-        self._cache: dict[Path, np.ndarray] = {}
+        self._cache: dict[Path, EncodedImage] = {}
+
+    @property
+    def detects(self) -> bool:
+        """Tell whether a detector looks for the toys in each photo."""
+        return self._cropper is not None and self._views != "full"
 
     def boxes(self, image: Image.Image) -> list[Box]:
         """Return where the toys are, most confident first; none if crops go unused."""
-        if self._cropper is None or self._views == "full":
+        if self._cropper is None or not self.detects:
             return []
         return self._cropper.boxes(image)
 
+    def view_boxes(self, boxes: Sequence[Box]) -> tuple[Box | None, ...]:
+        """Return the box each view shows, given the toys found; None is the photo."""
+        if not boxes:
+            return (None,)
+        return tuple(boxes) if self._views == "crops" else (None, *boxes)
+
     def views(self, image: Image.Image, boxes: Sequence[Box]) -> list[Image.Image]:
         """Return the images that stand for one photo, given where its toys are."""
-        crops = [image.crop(box) for box in boxes]
-        if not crops:
-            return [image]
-        return crops if self._views == "crops" else [image, *crops]
+        return [
+            image if box is None else image.crop(box) for box in self.view_boxes(boxes)
+        ]
 
     def encode_image(self, image: Image.Image) -> EncodedImage:
         """Find the toys in one photo and embed its views."""
         boxes = self.boxes(image)
-        return EncodedImage(self.embedder.embed(self.views(image, boxes)), tuple(boxes))
+        vectors = self.embedder.embed(self.views(image, boxes))
+        return EncodedImage(vectors, self.view_boxes(boxes))
 
     def encode(self, paths: Sequence[Path]) -> EncodedPhotos:
         """Embed every view of every photo, a batch of photos at a time.
@@ -238,17 +264,25 @@ class PhotoEncoder:
         for start in range(0, len(new), _BATCH):
             batch = new[start : start + _BATCH]
             images = [load_image(path) for path in batch]
-            views = [self.views(image, self.boxes(image)) for image in images]
+            boxes = [self.boxes(image) for image in images]
+            pairs = zip(images, boxes, strict=True)
+            views = [self.views(image, found) for image, found in pairs]
             vectors = self.embedder.embed([image for group in views for image in group])
             bounds = np.cumsum([len(group) for group in views])[:-1]
-            self._cache.update(zip(batch, np.split(vectors, bounds), strict=True))
+            for path, found, block in zip(
+                batch, boxes, np.split(vectors, bounds), strict=True
+            ):
+                self._cache[path] = EncodedImage(block, self.view_boxes(found))
             done = start + len(batch)
             if len(new) > _BATCH and (done % _PROGRESS_EVERY == 0 or done == len(new)):
                 log.info("photos encoded", done=done, total=len(new))
-        blocks = [self._cache[path] for path in paths]
+        encoded = [self._cache[path] for path in paths]
+        blocks = [image.vectors for image in encoded]
         owners = np.repeat(np.arange(len(paths)), [len(block) for block in blocks])
         stacked = np.concatenate(blocks) if blocks else np.zeros((0, 0), np.float32)
-        return EncodedPhotos(stacked, owners.astype(np.int64))
+        return EncodedPhotos(
+            stacked, owners.astype(np.int64), tuple(image.views for image in encoded)
+        )
 
 
 def encoder_from_settings(

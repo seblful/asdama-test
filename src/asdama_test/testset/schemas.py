@@ -1,10 +1,14 @@
 """Response models of the held-out review photos, and so part of the API contract."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from asdama_test.catalog.schemas import CatalogCard
 from asdama_test.evaluate import Outcome
 from asdama_test.photo_search.schemas import SearchAnswer
+
+Scene = Literal["one_toy", "several_toys", "no_toy"]
 
 
 class ReviewPhoto(BaseModel):
@@ -16,8 +20,27 @@ class ReviewPhoto(BaseModel):
     sibling_in_base: bool = Field(
         description="Whether a card of the same product group is in the test base"
     )
+    scene: Scene | None = Field(
+        description="What the photo shows, as two labelers saw it; None if unlabelled"
+    )
     outcome: Outcome | None = Field(
         description="How the evaluation judged its answer; None before it ran"
+    )
+
+
+class EdgeSummary(BaseModel):
+    """How the search copes with photos of several toys and photos of none."""
+
+    single: int = Field(description="Held-out photos of one toy alone")
+    extra_items: float = Field(description="Share of them given a made-up second toy")
+    multi: int = Field(description="Held-out in-base photos with other toys beside")
+    multi_found: float = Field(description="Share of them whose card was answered")
+    multi_items: float = Field(description="Mean number of toys answered on them")
+    no_toy: int = Field(description="Photos with no toy to recognise")
+    no_toy_quiet: float = Field(description="Share of them shown no card at all")
+    no_toy_flagged: float = Field(description="Share of them reported as no toy")
+    toy_flagged: float = Field(
+        description="Share of labelled photos of a toy wrongly reported as no toy"
     )
 
 
@@ -37,6 +60,9 @@ class EvaluationSummary(BaseModel):
     accept: float
     margin: float
     score: float = Field(description="Mean of the found and the rejected rates")
+    edges: EdgeSummary | None = Field(
+        description="Photos of several toys and of none; None without labels"
+    )
 
 
 class CheckedAnswer(BaseModel):

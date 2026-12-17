@@ -1,20 +1,23 @@
-import type { ToyBox } from "../../api/client";
+import type { ToyMark } from "./marks";
 
 /** Return a fraction as a CSS percentage. */
 function percent(fraction: number): string {
   return `${(fraction * 100).toFixed(2)}%`;
 }
 
-/** The photo being searched, with the toys the detector found outlined on it. */
+/**
+ * The photo being searched, with its toys outlined and numbered as the answer
+ * lists them; toys that match no card are dashed.
+ */
 export function QueryPhoto({
   src,
   alt,
-  boxes = [],
+  marks = [],
   scanning = false,
 }: {
   src: string;
   alt: string;
-  boxes?: readonly ToyBox[];
+  marks?: readonly ToyMark[];
   scanning?: boolean;
 }) {
   return (
@@ -24,24 +27,34 @@ export function QueryPhoto({
         alt={alt}
         className="block max-h-[30rem] w-auto max-w-full"
       />
-      {boxes.map((box, index) => (
+      {marks.map((mark, index) => (
         <div
-          // biome-ignore lint/suspicious/noArrayIndexKey: boxes are ranked, not identified
+          // biome-ignore lint/suspicious/noArrayIndexKey: marks are ordered, not identified
           key={index}
           data-testid="toy-box"
-          className="absolute animate-rise rounded-xl border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.25)]"
+          className={`absolute animate-rise rounded-xl border-2 shadow-[0_0_0_1px_rgb(0_0_0/0.25)] ${
+            mark.matched ? "border-white" : "border-dashed border-white/80"
+          }`}
           style={{
-            left: percent(box.left),
-            top: percent(box.top),
-            width: percent(box.width),
-            height: percent(box.height),
+            left: percent(mark.box.left),
+            top: percent(mark.box.top),
+            width: percent(mark.box.width),
+            height: percent(mark.box.height),
             animationDelay: `${index * 80}ms`,
           }}
         >
-          <span className="absolute -top-2.5 -left-2.5 grid size-5 place-items-center rounded-full bg-white text-[11px] font-semibold text-zinc-900 shadow ring-1 ring-black/10">
-            {index + 1}
+          <span
+            className={`absolute -top-2.5 -left-2.5 grid size-5 place-items-center rounded-full text-[11px] font-semibold shadow ring-1 ring-black/10 ${
+              mark.matched ? "bg-white text-zinc-900" : "bg-zinc-700 text-white"
+            }`}
+          >
+            {mark.label}
           </span>
-          <span className="sr-only">игрушка {index + 1}</span>
+          <span className="sr-only">
+            {mark.matched
+              ? `игрушка ${mark.label}`
+              : "игрушка, не похожая ни на одну карточку базы"}
+          </span>
         </div>
       ))}
       {scanning ? (

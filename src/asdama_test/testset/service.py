@@ -11,14 +11,23 @@ from asdama_test.catalog.service import Catalog
 from asdama_test.dataset import DataLayout
 from asdama_test.evaluate import Outcome, judge
 from asdama_test.images import load_image
-from asdama_test.matcher import Candidate, Decision
-from asdama_test.photo_search.schemas import SearchAnswer
+from asdama_test.labels import PhotoLabel
+from asdama_test.matcher import Candidate, Decision, Verdict
+from asdama_test.photo_search.schemas import Match, SearchAnswer
 from asdama_test.photo_search.service import PhotoFinder
+from asdama_test.search import PhotoVerdict
 from asdama_test.split import Query
-from asdama_test.testset.schemas import CheckedAnswer, EvaluationSummary, ReviewPhoto
+from asdama_test.testset.schemas import (
+    CheckedAnswer,
+    EdgeSummary,
+    EvaluationSummary,
+    ReviewPhoto,
+    Scene,
+)
 
-# The evaluation's report on held-out photos, at the thresholds it calibrated.
+# The evaluation's reports on held-out photos, at the thresholds it calibrated.
 _REPORT: Final = "test (tuned)"
+_EDGES: Final = "edge cases (tuned)"
 
 
 def photo_id(query: Query) -> str:
@@ -33,6 +42,7 @@ class HeldOutPhotos:
     Args:
         root: The data directory that photo paths are relative to.
         queries: The held-out photos, by id.
+        labels: The checked labels of the photos, by path.
         outcomes: How the evaluation judged each photo's answer, by photo path.
         summary: The evaluation's totals; None before it ran.
         catalog: The cards the photos are labelled with.
@@ -41,6 +51,7 @@ class HeldOutPhotos:
 
     root: Path
     queries: Mapping[str, Query]
+    labels: Mapping[str, PhotoLabel]
     outcomes: Mapping[str, Outcome]
     summary: EvaluationSummary | None
     catalog: Catalog
@@ -53,18 +64,22 @@ class HeldOutPhotos:
         queries: Sequence[Query],
         catalog: Catalog,
         finder: PhotoFinder,
+        labels: Mapping[str, PhotoLabel] | None = None,
     ) -> Self:
         """Read the held-out photos' labels and the results the evaluation saved.
 
         Args:
             layout: Where the photos and the evaluation results are.
-            queries: The test part of the split.
+            queries: The held-out photos: the test part of the split, and the
+                photos with no toy, which must find nothing.
             catalog: The cards the photos are labelled with.
             finder: The search the photos are checked against.
+            labels: The checked labels of the photos, by path.
         """
         return cls(
             root=layout.root,
             queries={photo_id(query): query for query in queries},
+            labels=labels or {},
             outcomes=_read_outcomes(layout.results / "evaluation.csv"),
             summary=_read_summary(layout.results / "evaluation.json"),
             catalog=catalog,
@@ -89,10 +104,11 @@ class HeldOutPhotos:
         if query is None:
             return None
         answer = self.finder.find(load_image(self.root / query.photo))
+        others = [_shown(toy.verdict, toy.matches) for toy in answer.others]
         return CheckedAnswer(
             photo=self._photo(key, query),
             answer=answer,
-            outcome=judge(query, _decision(answer)),
+            outcome=judge(query, _decision(answer), others),
         )
 
     def _photo(self, key: str, query: Query) -> ReviewPhoto:
@@ -101,14 +117,33 @@ class HeldOutPhotos:
             image_url=f"/api/testset/{key}/image",
             truth=self.catalog.card(query.nm_id),
             sibling_in_base=query.sibling_in_base,
+            scene=_scene(self.labels.get(query.photo)),
             outcome=self.outcomes.get(query.photo),
         )
 
 
+def _scene(label: PhotoLabel | None) -> Scene | None:
+    """Return what the photo shows besides the toy, as the labelers saw it."""
+    if label is None:
+        return None
+    if label.verdict == "unusable":
+        return "no_toy"
+    return "several_toys" if label.other_toys else "one_toy"
+
+
 def _decision(answer: SearchAnswer) -> Decision:
-    """Return the decision an answer shows, as the evaluation judges it."""
-    shown = (Candidate(match.card.nm_id, match.score) for match in answer.matches)
-    return Decision(answer.verdict, tuple(shown))
+    """Return the decision on the main toy, as the evaluation judges it."""
+    verdict = (
+        Verdict.NOT_FOUND
+        if answer.verdict is PhotoVerdict.NO_TOY
+        else Verdict(answer.verdict.value)
+    )
+    return _shown(verdict, answer.matches)
+
+
+def _shown(verdict: Verdict, matches: Sequence[Match]) -> Decision:
+    """Return a toy's answer as a decision on the cards it shows."""
+    return Decision(verdict, tuple(Candidate(m.card.nm_id, m.score) for m in matches))
 
 
 def _read_outcomes(path: Path) -> dict[str, Outcome]:
@@ -123,8 +158,10 @@ def _read_summary(path: Path) -> EvaluationSummary | None:
     """Read the evaluation's totals on held-out photos, if it ran."""
     if not path.exists():
         return None
-    report = json.loads(path.read_text(encoding="utf-8"))[_REPORT]
+    reports = json.loads(path.read_text(encoding="utf-8"))
+    report = reports[_REPORT]
     outcomes = report["outcomes"]
+    edges = reports.get(_EDGES) if reports.get("labelled") else None
     return EvaluationSummary(
         photos_in_base=report["in_base"],
         photos_not_in_base=report["not_in_base"],
@@ -134,4 +171,5 @@ def _read_summary(path: Path) -> EvaluationSummary | None:
         accept=report["thresholds"]["accept"],
         margin=report["thresholds"]["margin"],
         score=report["score"],
+        edges=EdgeSummary.model_validate(edges) if edges else None,
     )
