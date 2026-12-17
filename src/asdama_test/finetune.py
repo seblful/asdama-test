@@ -20,6 +20,7 @@ import numpy as np
 import torch
 from PIL import Image, ImageOps
 from safetensors.torch import save_file
+from torch.utils.checkpoint import checkpoint
 from transformers import AutoImageProcessor, AutoModel
 
 from asdama_test.images import Box, load_image, pad_to_square
@@ -34,6 +35,7 @@ _TEMPERATURE: Final = 0.05
 # A crop drawn a little wider or narrower each time, as a detector would draw it.
 _JITTER: Final = (0.95, 1.25)
 _EMBED_BATCH: Final = 16
+_LARGEST: Final = 1024
 
 
 @dataclass(frozen=True)
@@ -172,9 +174,23 @@ class TowerTuner(torch.nn.Module):
                 for layer in layers[: self.split]:
                     hidden = _layer_output(layer(hidden, None))
             for layer in layers[self.split :]:
-                hidden = _layer_output(layer(hidden, None))
+                hidden = self._learning_block(layer, hidden)
             pooled = self.tower.head(self.tower.post_layernorm(hidden))
         return torch.nn.functional.normalize(pooled.float(), dim=-1)
+
+    def _learning_block(
+        self, layer: torch.nn.Module, hidden: torch.Tensor
+    ) -> torch.Tensor:
+        """Run a block that learns; in training, keep only its input for backward.
+
+        Recomputing a block's activations in the backward pass trades a little time
+        for the memory a batch of 729-token images would otherwise take.
+        """
+        if self.training and torch.is_grad_enabled():
+            output = checkpoint(layer, hidden, None, use_reentrant=False)
+        else:
+            output = layer(hidden, None)
+        return _layer_output(output)
 
     @torch.no_grad()
     def embed(self, images: Sequence[Image.Image]) -> np.ndarray:
@@ -233,21 +249,39 @@ class TuneReport:
         return max([self.baseline, *(e["top1"] for e in self.epochs)])
 
 
+def open_photo(path: Path) -> Image.Image:
+    """Open a photo upright and no larger than training needs; boxes refer to this."""
+    image = load_image(path)
+    image.thumbnail((_LARGEST, _LARGEST))
+    return image
+
+
+def detect_boxes(paths: Sequence[Path], detector: ToyDetector) -> dict[Path, list[Box]]:
+    """Find the toys in every photo once, before training needs the GPU."""
+    boxes = {}
+    for done, path in enumerate(paths, 1):
+        boxes[path] = detector.boxes(open_photo(path))
+        if done % 200 == 0 or done == len(paths):
+            log.info("toys detected", done=done, total=len(paths))
+    return boxes
+
+
+def all_photos(products: Sequence[TrainingProduct]) -> list[Path]:
+    """Return every buyer and gallery photo of the toys, each once."""
+    return list(dict.fromkeys(p for t in products for p in (*t.buyer, *t.gallery)))
+
+
 class _Photos:
     """Photos and their toy boxes, read once and kept for every epoch."""
 
-    def __init__(self, detector: ToyDetector | None) -> None:
-        self._detector = detector
+    def __init__(self, boxes: Mapping[Path, list[Box]]) -> None:
+        self._boxes = boxes
         self._images: dict[Path, Image.Image] = {}
-        self._boxes: dict[Path, list[Box]] = {}
 
     def get(self, path: Path) -> tuple[Image.Image, list[Box]]:
         if path not in self._images:
-            image = load_image(path)
-            image.thumbnail((1024, 1024))
-            self._images[path] = image
-            self._boxes[path] = self._detector.boxes(image) if self._detector else []
-        return self._images[path], self._boxes[path]
+            self._images[path] = open_photo(path)
+        return self._images[path], list(self._boxes.get(path, []))
 
 
 def validate(
@@ -290,7 +324,7 @@ def validate(
 def finetune(
     tuner: TowerTuner,
     products: Sequence[TrainingProduct],
-    detector: ToyDetector | None,
+    boxes: Mapping[Path, list[Box]],
     options: TuneOptions,
     out: Path,
 ) -> TuneReport:
@@ -299,14 +333,15 @@ def finetune(
     Args:
         tuner: The tower to train, its learning blocks unfrozen.
         products: The labelled Ozon toys.
-        detector: Finds the toys to crop; None trains on whole photos only.
+        boxes: The toys `detect_boxes` found in each photo; a photo without
+            boxes trains on its whole view only.
         options: How long and how hard to train.
         out: Where the learnt weights go, as safetensors with a JSON beside them.
     """
     rng = random.Random(options.seed)
     torch.manual_seed(options.seed)
     train, held_out = split_products(products, options.holdout, options.seed)
-    photos = _Photos(detector)
+    photos = _Photos(boxes)
     report = TuneReport(baseline=validate(tuner, photos.get, held_out, products))
     log.info("baseline validated", top1=round(report.baseline, 3), toys=len(train))
     blocks = [p for n, p in tuner.trainable().items() if ".head." not in f".{n}"]

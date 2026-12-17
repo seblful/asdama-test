@@ -33,7 +33,7 @@ from asdama_test.evaluate import (
     report,
 )
 from asdama_test.evaluate import cross_validate as cross_validate_splits
-from asdama_test.images import load_image
+from asdama_test.images import Box, load_image
 from asdama_test.index import CatalogIndex
 from asdama_test.index import build_index as build_catalog_index
 from asdama_test.labels import read_labels
@@ -47,6 +47,7 @@ from asdama_test.settings import Settings
 from asdama_test.split import Split, make_split
 
 if TYPE_CHECKING:
+    from asdama_test.finetune import TrainingProduct
     from asdama_test.vision import PhotoEncoder
 
 app = typer.Typer(
@@ -165,25 +166,19 @@ def finetune(
     """
     from asdama_test.finetune import TowerTuner, TuneOptions, training_products
     from asdama_test.finetune import finetune as train
-    from asdama_test.vision import Cropper
 
     settings = configure()
     ozon = OzonLayout(settings.data.dir / "ozon")
     toys = training_products(
         ozon, read_jsonl(ozon.products, OzonProduct), read_labels(ozon.labels)
     )
+    models = DataLayout(settings.data.dir).models
+    boxes = _ozon_boxes(settings, ozon, toys, models / "ozon-boxes.json")
     model = settings.model
-    detector = (
-        Cropper(model.detector, model.detector_prompt, model.device)
-        if model.detector
-        else None
-    )
-    out = DataLayout(settings.data.dir).models / (
-        f"{model.embedder.split('/')[-1]}-ozon-b{blocks}.safetensors"
-    )
+    out = models / f"{model.embedder.split('/')[-1]}-ozon-b{blocks}.safetensors"
     options = TuneOptions(epochs, batch, lr, holdout, seed)
     tuner = TowerTuner(model.embedder, blocks, model.device)
-    result = train(tuner, toys, detector, options, out)
+    result = train(tuner, toys, boxes, options, out)
     table = Table("эпоха", "loss", "top-1", title="Отложенные игрушки Ozon")
     table.add_row("до обучения", "", f"{result.baseline:.0%}")
     for row in result.epochs:
@@ -193,6 +188,50 @@ def finetune(
     console.print(table)
     console.print(f"Лучшая эпоха: {result.best_epoch}")
     console.print(f"ASDAMA_TEST_MODEL__ADAPTER={out}")
+
+
+def _ozon_boxes(
+    settings: Settings,
+    ozon: OzonLayout,
+    toys: Sequence[TrainingProduct],
+    cache: Path,
+) -> dict[Path, list[Box]]:
+    """Return the toys found in the Ozon photos, detected once and then cached.
+
+    The detector leaves the GPU before training starts, which needs all of it.
+    """
+    from asdama_test.finetune import all_photos, detect_boxes
+    from asdama_test.vision import Cropper
+
+    paths = all_photos(toys)
+    known: dict[str, list[list[int]]] = (
+        json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    )
+    missing = [
+        path for path in paths if path.relative_to(ozon.root).as_posix() not in known
+    ]
+    if missing and settings.model.detector:
+        model = settings.model
+        detector = Cropper(model.detector, model.detector_prompt, model.device)
+        found = detect_boxes(missing, detector)
+        known |= {
+            path.relative_to(ozon.root).as_posix(): [list(box) for box in boxes]
+            for path, boxes in found.items()
+        }
+        del detector
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(known), encoding="utf-8")
+    return {
+        path: [
+            _box(box) for box in known.get(path.relative_to(ozon.root).as_posix(), [])
+        ]
+        for path in paths
+    }
+
+
+def _box(values: Sequence[int]) -> Box:
+    left, top, right, bottom = values
+    return (left, top, right, bottom)
 
 
 @app.command()

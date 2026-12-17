@@ -194,7 +194,7 @@ def test_finetune_trains_validates_and_saves(tiny_model: Path, tmp_path: Path) -
 
     options = TuneOptions(epochs=2, batch=4, lr=1e-3, holdout=0.34)
 
-    report = finetune(tuner, toys, None, options, out)
+    report = finetune(tuner, toys, {}, options, out)
 
     assert [row["epoch"] for row in report.epochs] == [1, 2]
     assert all(np.isfinite(row["loss"]) for row in report.epochs)
