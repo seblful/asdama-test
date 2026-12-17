@@ -41,7 +41,7 @@ class ModelSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     embedder: str = Field(
-        default="google/siglip2-base-patch16-256",
+        default="google/siglip2-so400m-patch14-384",
         description="Hugging Face image embedding model",
     )
     detector: str = Field(
@@ -62,13 +62,13 @@ class MatchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     accept: float = Field(
-        default=0.1564,
+        default=0.1325,
         ge=-4,
         le=4,
         description="Lowest best-card score (CSLS-corrected) counted as found",
     )
     margin: float = Field(
-        default=0.1,
+        default=0.03,
         ge=0,
         le=2,
         description="Lead over the runner-up that makes a match exact",
