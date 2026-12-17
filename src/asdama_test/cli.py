@@ -33,7 +33,7 @@ from asdama_test.matcher import Thresholds, Verdict, decide
 from asdama_test.preview import side_by_side
 from asdama_test.search import Searcher
 from asdama_test.settings import Settings
-from asdama_test.split import Split, make_split
+from asdama_test.split import Query, Split, make_split
 
 if TYPE_CHECKING:
     from asdama_test.vision import PhotoEncoder
@@ -204,10 +204,7 @@ def evaluate() -> None:
     sampled = Split.load(layout.split)
     searcher = _searcher(settings)
     ranked = {
-        part: [
-            RankedQuery(query, tuple(searcher.rank(layout.root / query.photo)))
-            for query in sampled.part(part)
-        ]
+        part: _rank_all(searcher, layout, sampled.part(part))
         for part in ("calibration", "test")
     }
     tuned = calibrate(ranked["calibration"])
@@ -226,6 +223,20 @@ def evaluate() -> None:
         json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
     _write_answers(layout.root / "evaluation.csv", ranked["test"], tuned)
+
+
+def _rank_all(
+    searcher: Searcher, layout: DataLayout, queries: list[Query]
+) -> list[RankedQuery]:
+    """Rank every query photo, logging progress: each takes a second or more."""
+    ranked = []
+    for done, query in enumerate(queries, 1):
+        ranked.append(
+            RankedQuery(query, tuple(searcher.rank(layout.root / query.photo)))
+        )
+        if done % 25 == 0 or done == len(queries):
+            log.info("photos ranked", done=done, total=len(queries))
+    return ranked
 
 
 def _write_answers(

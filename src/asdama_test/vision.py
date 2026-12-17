@@ -25,12 +25,16 @@ from transformers import (
 )
 
 from asdama_test.images import load_image, pad_to_square
+from asdama_test.logging import get_logger
 from asdama_test.settings import ModelSettings
+
+log = get_logger(__name__)
 
 Views = Literal["full", "crops", "both"]
 Box = tuple[int, int, int, int]
 
 _BATCH: Final = 16
+_PROGRESS_EVERY: Final = 4 * _BATCH
 _COLOR_BINS: Final = (12, 4, 4)  # hue, saturation, value
 _COLOR_SIDE: Final = 64
 # Weights pixels towards the middle, where a crop's toy is, away from its background.
@@ -245,6 +249,11 @@ class PhotoEncoder:
                 images.extend(views)
                 owners.extend([owner] * len(views))
             vectors.append(self.vectors(images))
+            done = min(start + _BATCH, len(paths))
+            if len(paths) > _BATCH and (
+                done % _PROGRESS_EVERY == 0 or done == len(paths)
+            ):
+                log.info("photos encoded", done=done, total=len(paths))
         stacked = np.concatenate(vectors) if vectors else np.zeros((0, 0), np.float32)
         return EncodedPhotos(stacked, np.asarray(owners, dtype=np.int64))
 
