@@ -8,8 +8,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from asdama_test import __version__
+from asdama_test import __version__, cli
 from asdama_test.cli import app
+from asdama_test.split import Split
+from asdama_test.vision import PhotoEncoder
+from tests.fakes import ColorEmbedder, make_card, make_review, palette, write_dataset
 
 runner = CliRunner()
 
@@ -81,3 +84,35 @@ def test_version_and_help_do_not_load_settings(
     result = runner.invoke(app, args)
 
     assert result.exit_code == 0, result.output
+
+
+def test_pipeline_runs_end_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """split, build-index, search and evaluate work together on a tiny dataset."""
+    cards = [make_card(nm, imt_id=nm % 3) for nm in range(1, 13)]
+    reviews = [
+        make_review(f"r{nm}-{i}", nm, nm % 3) for nm in range(1, 7) for i in range(2)
+    ]
+    layout = write_dataset(
+        tmp_path / "data",
+        cards,
+        reviews,
+        dict(zip(range(1, 13), palette(12), strict=True)),
+    )
+    monkeypatch.setenv("ASDAMA_TEST_DATA__DIR", str(layout.root))
+    monkeypatch.setattr(
+        cli, "_encoder", lambda _settings: PhotoEncoder(ColorEmbedder(), None)
+    )
+
+    assert runner.invoke(app, ["split", "--base-size", "6"]).exit_code == 0
+    assert runner.invoke(app, ["build-index"]).exit_code == 0
+    query = next(q for q in Split.load(layout.split).queries if q.in_base)
+    found = runner.invoke(app, ["search", str(layout.root / query.photo)])
+    evaluated = runner.invoke(app, ["evaluate"])
+
+    assert found.exit_code == 0, found.output
+    assert "Товар найден" in found.stdout
+    assert str(query.nm_id) in found.stdout
+    assert evaluated.exit_code == 0, evaluated.output
+    assert json.loads((layout.root / "evaluation.json").read_text())["test (tuned)"]
