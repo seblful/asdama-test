@@ -4,9 +4,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
+import pytest
+import torch
 from PIL import Image
 
-from asdama_test.vision import PhotoEncoder, _useful_boxes
+from asdama_test.vision import PhotoEncoder, _useful_boxes, half_is_fast
 from tests.fakes import ColorEmbedder, HalvesDetector, palette, save_photo
 
 
@@ -54,3 +56,30 @@ def test_encoder_embeds_each_photo_once(tmp_path: Path) -> None:
     assert again.owners.tolist() == [0, 0, 0, 1, 1, 1, 2, 2, 2]
     np.testing.assert_array_equal(again.of(0), first.of(1))
     np.testing.assert_array_equal(again.of(2), first.of(0))
+
+
+def test_half_precision_is_never_used_on_a_cpu() -> None:
+    """Without a GPU, half precision only loses accuracy."""
+    assert not half_is_fast("cpu")
+
+
+@pytest.mark.parametrize(
+    ("capability", "name", "fast"),
+    [
+        ((8, 6), "NVIDIA GeForce RTX 3050 Ti Laptop GPU", True),
+        ((7, 5), "NVIDIA GeForce GTX 1660 Ti", False),
+        ((7, 5), "NVIDIA GeForce RTX 2070", True),
+        ((6, 1), "NVIDIA GeForce GTX 1080", False),
+    ],
+)
+def test_half_precision_needs_tensor_cores(
+    monkeypatch: pytest.MonkeyPatch,
+    capability: tuple[int, int],
+    name: str,
+    fast: bool,
+) -> None:
+    """Cards without tensor cores run half precision slower, so they keep single."""
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _: capability)
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda _: name)
+
+    assert half_is_fast("cuda") is fast

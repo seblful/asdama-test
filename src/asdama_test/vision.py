@@ -47,6 +47,19 @@ def resolve_device(device: str) -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
+def half_is_fast(device: str) -> bool:
+    """Tell whether half precision speeds the device up rather than slowing it down.
+
+    Only tensor cores run it fast: a CPU gains nothing, and the GTX 16 series, which
+    shares compute capability 7.5 with cards that have them, runs SigLIP 2 five
+    times slower in half precision than in single.
+    """
+    if not device.startswith("cuda"):
+        return False
+    major, _ = torch.cuda.get_device_capability(device)
+    return major >= 7 and "GTX 16" not in torch.cuda.get_device_name(device)
+
+
 def _batches[T](items: Sequence[T], size: int) -> Iterator[Sequence[T]]:
     for start in range(0, len(items), size):
         yield items[start : start + size]
@@ -88,10 +101,8 @@ class Embedder:
         )
         self._device = resolve_device(device)
         # Half precision halves the memory, which lets SigLIP 2 so400m fit a 4 GB
-        # laptop GPU; a CPU gains nothing from it.
-        self._dtype = (
-            torch.float16 if self._device.startswith("cuda") else torch.float32
-        )
+        # laptop GPU, where tensor cores also make it faster.
+        self._dtype = torch.float16 if half_is_fast(self._device) else torch.float32
         self._processor = AutoImageProcessor.from_pretrained(model_name)
         model = AutoModel.from_pretrained(model_name, dtype=self._dtype)
         # Search never uses SigLIP's text tower, so only the image tower is kept;

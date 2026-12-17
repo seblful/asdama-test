@@ -27,7 +27,7 @@ from asdama_test.images import Box, load_image, pad_to_square
 from asdama_test.labels import PhotoLabel
 from asdama_test.logging import get_logger
 from asdama_test.ozon import OzonLayout, OzonProduct
-from asdama_test.vision import ToyDetector, resolve_device
+from asdama_test.vision import ToyDetector, half_is_fast, resolve_device
 
 log = get_logger(__name__)
 
@@ -170,8 +170,8 @@ class TowerTuner(torch.nn.Module):
         return torch.nn.functional.normalize(pooled.float(), dim=-1)
 
     def _autocast(self) -> torch.autocast:
-        cuda = self.device_name.startswith("cuda")
-        return torch.autocast(self.device_name.split(":")[0], torch.float16, cuda)
+        fast = half_is_fast(self.device_name)
+        return torch.autocast(self.device_name.split(":")[0], torch.float16, fast)
 
     def _learning_block(
         self, layer: torch.nn.Module, hidden: torch.Tensor
