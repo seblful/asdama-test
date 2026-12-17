@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
 import httpx
 
@@ -31,7 +31,6 @@ TOYS: Final = "Игрушки и игры"
 # ones are mostly size charts and banners.
 _CARD_PHOTOS: Final = 3
 
-PhotoVerdict = Literal["same", "different", "unusable"]
 # Ozon resizes on its CDN: a 1000 px WebP matches the Wildberries photos and weighs a
 # tenth of a full-size review photo.
 _BUCKET: Final = re.compile(r"(/s3/[^/]+/)")
@@ -230,26 +229,6 @@ class LabelTile(Record):
     photo: str
     sku: int
     title: str
-
-
-class PhotoLabel(Record):
-    """What a buyer photo shows, checked against the product the buyer received.
-
-    Args:
-        photo: The buyer photo, relative to the Ozon folder.
-        sku: The product the buyer received.
-        verdict: `same` is that product's toy; `different` is another toy or
-            another colour of it; `unusable` has no toy to recognise (a closed box,
-            a blur, an unrelated object).
-        packaged: The toy is in a bag or a box.
-        agreed: Two independent labelers agreed; otherwise a third look decided.
-    """
-
-    photo: str
-    sku: int
-    verdict: PhotoVerdict
-    packaged: bool
-    agreed: bool
 
 
 def label_sheets(layout: OzonLayout, *, rows: int = 5) -> list[LabelTile]:
