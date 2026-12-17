@@ -1,10 +1,21 @@
-"""Tests for judging answers and calibrating the thresholds."""
+"""Tests for judging answers, calibrating the thresholds and cross-validating."""
+
+from pathlib import Path
 
 import pytest
 
-from asdama_test.evaluate import Outcome, RankedQuery, calibrate, judge, report
+from asdama_test.evaluate import (
+    Outcome,
+    RankedQuery,
+    calibrate,
+    cross_validate,
+    judge,
+    report,
+)
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict
 from asdama_test.split import Query
+from asdama_test.vision import PhotoEncoder
+from tests.fakes import ColorEmbedder, make_card, make_review, palette, write_dataset
 
 
 def query(nm_id: int, *, in_base: bool) -> Query:
@@ -86,3 +97,22 @@ def test_calibrate_prefers_a_margin_when_it_costs_nothing() -> None:
     queries += [ranked(nm, (0.4, 0.3), in_base=False) for nm in range(6, 11)]
 
     assert calibrate(queries).margin == 0.1
+
+
+def test_cross_validation_evaluates_one_split_per_seed(tmp_path: Path) -> None:
+    """Every seed gets its own base and index, judged on both kinds of photo."""
+    cards = [make_card(nm, imt_id=nm % 3) for nm in range(1, 13)]
+    reviews = [
+        make_review(f"r{nm}-{i}", nm, nm % 3) for nm in range(1, 7) for i in range(2)
+    ]
+    colors = dict(zip(range(1, 13), palette(12), strict=True))
+    layout = write_dataset(tmp_path, cards, reviews, colors)
+
+    runs = cross_validate(
+        cards, reviews, layout, PhotoEncoder(ColorEmbedder(), None), [0, 1], base_size=6
+    )
+
+    assert [run.seed for run in runs] == [0, 1]
+    assert all(run.test.in_base and run.test.not_in_base for run in runs)
+    # Each toy has a colour of its own, so the right card always comes first.
+    assert all(run.test.top1 == 1 for run in runs)

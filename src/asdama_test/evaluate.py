@@ -2,21 +2,31 @@
 
 Every query photo is ranked once; the thresholds are then tuned on the calibration
 part and judged on the held-out test part, so the reported numbers are not fitted to
-the photos they describe.
+the photos they describe. A test part holds under two hundred photos, so its score
+moves by several points with the luck of the draw; repeating the whole evaluation
+over splits sampled from several seeds shows by how much.
 """
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 
+from asdama_test.dataset import Card, DataLayout, Review
+from asdama_test.index import build_index
+from asdama_test.logging import get_logger
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict, decide
 from asdama_test.search import Searcher
-from asdama_test.split import Query, Split
+from asdama_test.split import Query, Split, make_split
+
+if TYPE_CHECKING:
+    from asdama_test.vision import PhotoEncoder
+
+log = get_logger(__name__)
 
 # Showing the right card among several is half an answer: the buyer still has to pick.
 _AMBIGUOUS_CREDIT: Final = 0.5
@@ -179,3 +189,49 @@ def evaluate_split(searcher: Searcher, split: Split, root: Path) -> Evaluation:
     calibration = rank_queries(searcher, root, split.part("calibration"))
     test = rank_queries(searcher, root, split.part("test"))
     return Evaluation(calibration, test, calibrate(calibration))
+
+
+@dataclass(frozen=True)
+class SplitRun:
+    """How the thresholds one split calibrated did on both of its parts."""
+
+    seed: int
+    calibration: Report
+    test: Report
+
+
+def cross_validate(
+    cards: Sequence[Card],
+    reviews: Sequence[Review],
+    layout: DataLayout,
+    encoder: PhotoEncoder,
+    seeds: Iterable[int],
+    *,
+    base_size: int = 150,
+) -> list[SplitRun]:
+    """Evaluate the search on a fresh split, base and index for every seed.
+
+    Args:
+        cards: The whole catalog.
+        reviews: Every collected review.
+        layout: Where the photos are on disk.
+        encoder: How photos become vectors; it embeds a photo shared by splits once.
+        seeds: One split is sampled from each.
+        base_size: How many cards go into each test base.
+    """
+    runs = []
+    for seed in seeds:
+        split = make_split(cards, reviews, layout, base_size=base_size, seed=seed)
+        in_base = set(split.base)
+        base = [card for card in cards if card.nm_id in in_base]
+        reference = [layout.root / photo for photo in split.reference]
+        index = build_index(base, layout, encoder, reference)
+        evaluation = evaluate_split(Searcher(encoder, index), split, layout.root)
+        run = SplitRun(
+            seed,
+            report(evaluation.calibration, evaluation.thresholds),
+            report(evaluation.test, evaluation.thresholds),
+        )
+        log.info("split evaluated", seed=seed, test_score=round(run.test.score, 3))
+        runs.append(run)
+    return runs

@@ -4,9 +4,10 @@ import asyncio
 import csv
 import io
 import json
+import statistics
 import sys
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -23,10 +24,12 @@ from asdama_test.evaluate import (
     Outcome,
     RankedQuery,
     Report,
+    SplitRun,
     evaluate_split,
     judge,
     report,
 )
+from asdama_test.evaluate import cross_validate as cross_validate_splits
 from asdama_test.index import CatalogIndex
 from asdama_test.index import build_index as build_catalog_index
 from asdama_test.logging import get_logger, setup_logging
@@ -236,6 +239,51 @@ def evaluate() -> None:
     _write_answers(layout.root / "evaluation.csv", evaluation.test, tuned)
 
 
+@app.command("cross-validate")
+def cross_validate(
+    seeds: Annotated[
+        int, typer.Option(min=2, help="How many random splits to evaluate.")
+    ] = 5,
+    base_size: Annotated[int, typer.Option(help="Cards in each test base.")] = 150,
+) -> None:
+    """Repeat the evaluation over random splits to see how much the score varies.
+
+    Every split gets its own base, index and thresholds; the saved split and index
+    are left alone. A photo shared by several splits is embedded once.
+    """
+    settings = configure()
+    layout = DataLayout(settings.data.dir)
+    encoder = _encoder(settings)
+    runs = cross_validate_splits(
+        read_jsonl(layout.cards, Card),
+        read_jsonl(layout.reviews, Review),
+        layout,
+        encoder,
+        range(seeds),
+        base_size=base_size,
+    )
+    console.print(_runs_table(runs))
+    tests = [_metrics(run.test) for run in runs]
+    summary = {
+        "embedder": encoder.embedder.model_name,
+        "base_size": base_size,
+        "test_mean": {k: statistics.mean(m[k] for m in tests) for k in tests[0]},
+        "test_std": {k: statistics.stdev(m[k] for m in tests) for k in tests[0]},
+        "splits": [
+            {
+                "seed": run.seed,
+                "calibration": _report_json(run.calibration),
+                "test": _report_json(run.test),
+            }
+            for run in runs
+        ],
+    }
+    name = encoder.embedder.model_name.replace("/", "--")
+    out = layout.root / "cross_validation" / f"{name}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
 def _write_answers(
     path: Path, ranked: list[RankedQuery], thresholds: Thresholds
 ) -> None:
@@ -304,6 +352,55 @@ def _report_table(reports: Mapping[str, Report]) -> Table:
     for name, cell in rows.items():
         table.add_row(name, *(cell(r) for r in reports.values()))
     return table
+
+
+_SPLIT_COLUMNS: dict[str, Callable[[Report], float]] = {
+    "top-1": lambda r: r.top1,
+    "top-3": lambda r: r.top3,
+    "найден точно": lambda r: r.rate(Outcome.EXACT),
+    "не найден": lambda r: r.rate(Outcome.MISSED),
+    "отклонён": lambda r: r.rate(Outcome.REJECTED),
+    "ложное совпадение": lambda r: r.rate(Outcome.FALSE_MATCH),
+}
+
+
+def _runs_table(runs: Sequence[SplitRun]) -> Table:
+    """Tabulate each split's test results, then their mean and spread."""
+    table = Table(
+        "seed",
+        "пороги",
+        *_SPLIT_COLUMNS,
+        "оценка: калибровка",
+        "оценка: тест",
+        title="Тестовые части случайных разбиений",
+    )
+    for run in runs:
+        thresholds = run.test.thresholds
+        table.add_row(
+            str(run.seed),
+            f"{thresholds.accept} / {thresholds.margin}",
+            *(f"{column(run.test):.0%}" for column in _SPLIT_COLUMNS.values()),
+            f"{run.calibration.score:.3f}",
+            f"{run.test.score:.3f}",
+        )
+
+    def spread(values: list[float], spec: str) -> str:
+        return f"{statistics.mean(values):{spec}} ± {statistics.stdev(values):{spec}}"
+
+    table.add_row(
+        "среднее ± разброс",
+        "",
+        *(spread([c(r.test) for r in runs], ".0%") for c in _SPLIT_COLUMNS.values()),
+        spread([r.calibration.score for r in runs], ".3f"),
+        spread([r.test.score for r in runs], ".3f"),
+    )
+    return table
+
+
+def _metrics(r: Report) -> dict[str, float]:
+    """Return the report's numbers that average across splits."""
+    rates = {outcome.value: r.rate(outcome) for outcome in Outcome}
+    return {"score": r.score, "top1": r.top1, "top3": r.top3, **rates}
 
 
 def _report_json(r: Report) -> dict[str, object]:
