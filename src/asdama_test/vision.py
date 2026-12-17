@@ -75,8 +75,16 @@ class Embedder:
     def __init__(self, model_name: str, device: str) -> None:
         self.model_name = model_name
         self._device = resolve_device(device)
+        # Half precision halves the memory, which lets SigLIP 2 so400m fit a 4 GB
+        # laptop GPU; a CPU gains nothing from it.
+        self._dtype = (
+            torch.float16 if self._device.startswith("cuda") else torch.float32
+        )
         self._processor = AutoImageProcessor.from_pretrained(model_name)
-        self._model = AutoModel.from_pretrained(model_name).eval().to(self._device)
+        model = AutoModel.from_pretrained(model_name, dtype=self._dtype)
+        # Search never uses SigLIP's text tower, so only the image tower is kept;
+        # DINOv2 has nothing else.
+        self._tower = getattr(model, "vision_model", model).eval().to(self._device)
 
     @torch.inference_mode()
     def embed(self, images: Sequence[Image.Image]) -> np.ndarray:
@@ -86,15 +94,10 @@ class Embedder:
             inputs = self._processor(
                 images=[pad_to_square(image) for image in batch], return_tensors="pt"
             )
-            pixels = inputs["pixel_values"].to(self._device)
-            # Contrastive models (SigLIP, CLIP) expose their image tower this way;
-            # self-supervised ones (DINOv2) return the CLS token as pooler_output.
-            if hasattr(self._model, "get_image_features"):
-                features = self._model.get_image_features(
-                    pixel_values=pixels
-                ).pooler_output
-            else:
-                features = self._model(pixel_values=pixels).pooler_output
+            pixels = inputs["pixel_values"].to(self._device, self._dtype)
+            # SigLIP's image features are its tower's pooled output (what
+            # get_image_features returns); DINOv2 pools to its CLS token.
+            features = self._tower(pixel_values=pixels).pooler_output
             rows.append(
                 torch.nn.functional.normalize(features.float(), dim=-1).cpu().numpy()
             )
@@ -203,6 +206,7 @@ class PhotoEncoder:
         self.embedder = embedder
         self._cropper = cropper
         self._views = views
+        self._cache: dict[Path, np.ndarray] = {}
 
     def views(self, image: Image.Image) -> list[Image.Image]:
         """Return the images that stand for one photo."""
@@ -212,23 +216,24 @@ class PhotoEncoder:
         return crops if self._views == "crops" else [image, *crops]
 
     def encode(self, paths: Sequence[Path]) -> EncodedPhotos:
-        """Embed every view of every photo, a batch of photos at a time."""
-        vectors: list[np.ndarray] = []
-        owners: list[int] = []
-        for start in range(0, len(paths), _BATCH):
-            images: list[Image.Image] = []
-            for owner, path in enumerate(paths[start : start + _BATCH], start):
-                views = self.views(load_image(path))
-                images.extend(views)
-                owners.extend([owner] * len(views))
-            vectors.append(self.embedder.embed(images))
-            done = min(start + _BATCH, len(paths))
-            if len(paths) > _BATCH and (
-                done % _PROGRESS_EVERY == 0 or done == len(paths)
-            ):
-                log.info("photos encoded", done=done, total=len(paths))
-        stacked = np.concatenate(vectors) if vectors else np.zeros((0, 0), np.float32)
-        return EncodedPhotos(stacked, np.asarray(owners, dtype=np.int64))
+        """Embed every view of every photo, a batch of photos at a time.
+
+        Each photo's vectors are kept, so splits that share photos embed them once.
+        """
+        new = list(dict.fromkeys(path for path in paths if path not in self._cache))
+        for start in range(0, len(new), _BATCH):
+            batch = new[start : start + _BATCH]
+            views = [self.views(load_image(path)) for path in batch]
+            vectors = self.embedder.embed([image for group in views for image in group])
+            bounds = np.cumsum([len(group) for group in views])[:-1]
+            self._cache.update(zip(batch, np.split(vectors, bounds), strict=True))
+            done = start + len(batch)
+            if len(new) > _BATCH and (done % _PROGRESS_EVERY == 0 or done == len(new)):
+                log.info("photos encoded", done=done, total=len(new))
+        blocks = [self._cache[path] for path in paths]
+        owners = np.repeat(np.arange(len(paths)), [len(block) for block in blocks])
+        stacked = np.concatenate(blocks) if blocks else np.zeros((0, 0), np.float32)
+        return EncodedPhotos(stacked, owners.astype(np.int64))
 
 
 def encoder_from_settings(
