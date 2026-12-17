@@ -23,7 +23,7 @@ from asdama_test.evaluate import (
     Outcome,
     RankedQuery,
     Report,
-    calibrate,
+    evaluate_split,
     judge,
     report,
 )
@@ -34,7 +34,7 @@ from asdama_test.matcher import Candidate, Thresholds, Verdict, decide
 from asdama_test.preview import side_by_side
 from asdama_test.search import Searcher, SearchResult
 from asdama_test.settings import Settings
-from asdama_test.split import Query, Split, make_split
+from asdama_test.split import Split, make_split
 
 if TYPE_CHECKING:
     from asdama_test.vision import PhotoEncoder
@@ -175,9 +175,10 @@ def search(
     settings = configure()
     layout = DataLayout(settings.data.dir)
     searcher = _searcher(settings)
+    thresholds = _thresholds(settings)
     cards = {card.nm_id: card for card in read_jsonl(layout.cards, Card)}
     for photo in photos:
-        result = searcher.search(photo)
+        result = searcher.search(photo, thresholds)
         shown = _print_answer(photo, result, cards, layout)
         if show:
             previews = [
@@ -216,16 +217,12 @@ def evaluate() -> None:
     settings = configure()
     layout = DataLayout(settings.data.dir)
     sampled = Split.load(layout.split)
-    searcher = _searcher(settings)
-    ranked = {
-        part: _rank_all(searcher, layout, sampled.part(part))
-        for part in ("calibration", "test")
-    }
-    tuned = calibrate(ranked["calibration"])
+    evaluation = evaluate_split(_searcher(settings), sampled, layout.root)
+    tuned = evaluation.thresholds
     reports = {
-        "calibration (tuned)": report(ranked["calibration"], tuned),
-        "test (tuned)": report(ranked["test"], tuned),
-        "test (settings)": report(ranked["test"], _thresholds(settings)),
+        "calibration (tuned)": report(evaluation.calibration, tuned),
+        "test (tuned)": report(evaluation.test, tuned),
+        "test (settings)": report(evaluation.test, _thresholds(settings)),
     }
     console.print(_report_table(reports))
     console.print(
@@ -236,21 +233,7 @@ def evaluate() -> None:
     (layout.root / "evaluation.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
-    _write_answers(layout.root / "evaluation.csv", ranked["test"], tuned)
-
-
-def _rank_all(
-    searcher: Searcher, layout: DataLayout, queries: list[Query]
-) -> list[RankedQuery]:
-    """Rank every query photo, logging progress: each takes a second or more."""
-    ranked = []
-    for done, query in enumerate(queries, 1):
-        ranked.append(
-            RankedQuery(query, tuple(searcher.rank(layout.root / query.photo)))
-        )
-        if done % 25 == 0 or done == len(queries):
-            log.info("photos ranked", done=done, total=len(queries))
-    return ranked
+    _write_answers(layout.root / "evaluation.csv", evaluation.test, tuned)
 
 
 def _write_answers(
@@ -298,7 +281,7 @@ def _encoder(settings: Settings) -> PhotoEncoder:
 
 def _searcher(settings: Settings) -> Searcher:
     index = CatalogIndex.load(DataLayout(settings.data.dir).index_dir)
-    return Searcher(_encoder(settings), index, _thresholds(settings))
+    return Searcher(_encoder(settings), index)
 
 
 def _report_table(reports: Mapping[str, Report]) -> Table:

@@ -9,12 +9,14 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Final
 
 import numpy as np
 
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict, decide
-from asdama_test.split import Query
+from asdama_test.search import Searcher
+from asdama_test.split import Query, Split
 
 # Showing the right card among several is half an answer: the buyer still has to pick.
 _AMBIGUOUS_CREDIT: Final = 0.5
@@ -138,3 +140,42 @@ def calibrate(ranked: Sequence[RankedQuery]) -> Thresholds:
     widest = max(t.margin for t in good)
     candidates = [t for t in good if t.margin == widest]
     return candidates[len(candidates) // 2]
+
+
+def rank_queries(
+    searcher: Searcher, root: Path, queries: Sequence[Query]
+) -> list[RankedQuery]:
+    """Rank the cards for every query photo.
+
+    Args:
+        searcher: Embeds the photos and ranks the cards.
+        root: The data directory the query paths are relative to.
+        queries: The labelled photos.
+    """
+    rankings = searcher.rank_all([root / query.photo for query in queries])
+    return [
+        RankedQuery(query, tuple(ranking))
+        for query, ranking in zip(queries, rankings, strict=True)
+    ]
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    """Both parts of a split ranked, and the thresholds its calibration part chose."""
+
+    calibration: list[RankedQuery]
+    test: list[RankedQuery]
+    thresholds: Thresholds
+
+
+def evaluate_split(searcher: Searcher, split: Split, root: Path) -> Evaluation:
+    """Rank both parts of the split and calibrate the thresholds on the first.
+
+    Args:
+        searcher: Searches the split's base.
+        split: The labelled query photos.
+        root: The data directory the query paths are relative to.
+    """
+    calibration = rank_queries(searcher, root, split.part("calibration"))
+    test = rank_queries(searcher, root, split.part("test"))
+    return Evaluation(calibration, test, calibrate(calibration))

@@ -1,5 +1,6 @@
 """Find a photo's toy in the catalog index."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -21,11 +22,10 @@ class SearchResult:
 
 @dataclass(frozen=True)
 class Searcher:
-    """Embed a photo with the index's own model and decide among the cards."""
+    """Embed photos with the index's own model and rank the cards for them."""
 
     encoder: PhotoEncoder
     index: CatalogIndex
-    thresholds: Thresholds
 
     def __post_init__(self) -> None:
         """Refuse an encoder whose vectors are not comparable with the index's."""
@@ -38,9 +38,14 @@ class Searcher:
 
     def rank(self, photo: Path) -> list[Candidate]:
         """Return the cards most similar to the photo, best first."""
-        return self.index.rank(self.encoder.encode([photo]).vectors)
+        return self.rank_all([photo])[0]
 
-    def search(self, photo: Path) -> SearchResult:
+    def rank_all(self, photos: Sequence[Path]) -> list[list[Candidate]]:
+        """Rank the cards for each photo; embedding photos together batches them."""
+        encoded = self.encoder.encode(photos)
+        return [self.index.rank(encoded.of(i)) for i in range(len(photos))]
+
+    def search(self, photo: Path, thresholds: Thresholds) -> SearchResult:
         """Return what the photo shows: one card, up to three, or none."""
         ranking = self.rank(photo)
-        return SearchResult(decide(ranking, self.thresholds), ranking)
+        return SearchResult(decide(ranking, thresholds), ranking)

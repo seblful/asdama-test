@@ -10,11 +10,32 @@ from typer.testing import CliRunner
 
 from asdama_test import __version__, cli
 from asdama_test.cli import app
+from asdama_test.dataset import DataLayout
 from asdama_test.split import Split
 from asdama_test.vision import PhotoEncoder
 from tests.fakes import ColorEmbedder, make_card, make_review, palette, write_dataset
 
 runner = CliRunner()
+
+
+@pytest.fixture
+def layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DataLayout:
+    """Write a tiny dataset, point the CLI at it and swap in a fake encoder."""
+    cards = [make_card(nm, imt_id=nm % 3) for nm in range(1, 13)]
+    reviews = [
+        make_review(f"r{nm}-{i}", nm, nm % 3) for nm in range(1, 7) for i in range(2)
+    ]
+    layout = write_dataset(
+        tmp_path / "data",
+        cards,
+        reviews,
+        dict(zip(range(1, 13), palette(12), strict=True)),
+    )
+    monkeypatch.setenv("ASDAMA_TEST_DATA__DIR", str(layout.root))
+    monkeypatch.setattr(
+        cli, "_encoder", lambda _settings: PhotoEncoder(ColorEmbedder(), None)
+    )
+    return layout
 
 
 def test_settings_command_prints_the_defaults(
@@ -87,24 +108,9 @@ def test_version_and_help_do_not_load_settings(
 
 
 def test_pipeline_runs_end_to_end(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    layout: DataLayout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """split, build-index, search and evaluate work together on a tiny dataset."""
-    cards = [make_card(nm, imt_id=nm % 3) for nm in range(1, 13)]
-    reviews = [
-        make_review(f"r{nm}-{i}", nm, nm % 3) for nm in range(1, 7) for i in range(2)
-    ]
-    layout = write_dataset(
-        tmp_path / "data",
-        cards,
-        reviews,
-        dict(zip(range(1, 13), palette(12), strict=True)),
-    )
-    monkeypatch.setenv("ASDAMA_TEST_DATA__DIR", str(layout.root))
-    monkeypatch.setattr(
-        cli, "_encoder", lambda _settings: PhotoEncoder(ColorEmbedder(), None)
-    )
-
     assert runner.invoke(app, ["split", "--base-size", "6"]).exit_code == 0
     assert runner.invoke(app, ["build-index"]).exit_code == 0
     queries = Split.load(layout.split).queries
