@@ -1,0 +1,85 @@
+# The one definition of this project's checks: commits run the fast ones, pushes add
+# the tests, and the manual stage runs all of them. CI runs
+# `uv run prek run --all-files --hook-stage manual`, so add a check here, not to CI.
+#
+# Local hooks go through `uv run`, so the lockfile pins their versions
+# instead of prek's own environments.
+default_install_hook_types: [pre-commit, pre-push, commit-msg]
+default_stages: [pre-commit, manual]
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix --exit-non-zero-on-fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: mdformat
+        name: mdformat
+        entry: uv run mdformat
+        language: system
+        types: [markdown]
+      - id: ty
+        name: ty type check
+        entry: uv run ty check
+        language: system
+        types: [python]
+        pass_filenames: false  # ty needs the whole project, not just staged files
+      - id: import-linter
+        name: import-linter
+        entry: uv run lint-imports --no-logo
+        language: system
+        files: ^(src/|pyproject\.toml$)
+        pass_filenames: false  # contracts span the whole import graph
+      - id: pytest
+        name: pytest
+        entry: uv run pytest --cov
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-added-large-files
+      - id: check-merge-conflict
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.13.0
+    hooks:
+      - id: uv-lock
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+        stages: [pre-commit]
+      # The hook above scans staged changes only, which in CI is nothing at all.
+      - id: gitleaks
+        alias: gitleaks-history
+        name: Detect hardcoded secrets in history
+        entry: gitleaks git --redact --verbose
+        stages: [manual]
+  # Skips itself when there is no workflow to scan, as in a GitLab project.
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.30.1
+    hooks:
+      - id: zizmor
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: v4.4.0
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]

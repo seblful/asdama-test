@@ -1,0 +1,13 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v1.1.2
+_src_path: gh:seblful/template-project
+author_email: alesha.chimba@gmail.com
+author_name: Aliaksei Chymba
+ci: none
+license: MIT
+package_name: asdama_test
+project_description: A Python project.
+project_slug: asdama-test
+project_type: cli
+publish: false
+python_version: '3.14'
