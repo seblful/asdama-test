@@ -44,6 +44,11 @@ class ModelSettings(BaseModel):
         default="google/siglip2-so400m-patch14-384",
         description="Hugging Face image embedding model",
     )
+    adapter: str = Field(
+        default="",
+        description="Fine-tuned last blocks of the embedder, from `finetune`; empty "
+        "keeps the base model",
+    )
     detector: str = Field(
         default="IDEA-Research/grounding-dino-tiny",
         description="Zero-shot detector that crops the toy; empty disables cropping",

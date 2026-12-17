@@ -39,7 +39,7 @@ from asdama_test.index import build_index as build_catalog_index
 from asdama_test.labels import read_labels
 from asdama_test.logging import get_logger, setup_logging
 from asdama_test.matcher import Candidate, Thresholds, Verdict
-from asdama_test.ozon import OzonLayout, label_sheets
+from asdama_test.ozon import OzonLayout, OzonProduct, label_sheets
 from asdama_test.ozon import collect_ozon as collect_ozon_photos
 from asdama_test.preview import side_by_side
 from asdama_test.search import PhotoVerdict, Searcher, SearchResult
@@ -144,6 +144,55 @@ def make_label_sheets(
     layout = OzonLayout(settings.data.dir / "ozon")
     tiles = label_sheets(layout, rows=rows)
     console.print(f"{len(tiles)} фото на {len({t.sheet for t in tiles})} листах")
+
+
+@app.command()
+def finetune(
+    epochs: Annotated[int, typer.Option(min=1, help="Passes over the photos.")] = 8,
+    blocks: Annotated[
+        int, typer.Option(min=1, help="Last blocks of the tower that learn.")
+    ] = 4,
+    batch: Annotated[int, typer.Option(min=2, help="Toys per step.")] = 24,
+    lr: Annotated[float, typer.Option(help="Peak learning rate of the blocks.")] = 1e-5,
+    holdout: Annotated[
+        float, typer.Option(min=0.05, max=0.5, help="Share of toys to validate on.")
+    ] = 0.15,
+    seed: Annotated[int, typer.Option(help="Seed of the split and batches.")] = 0,
+) -> None:
+    """Fine-tune the embedder on labelled Ozon buyer photos; Wildberries stays the test.
+
+    Saves the epoch that validates best on held-out Ozon toys under data/models.
+    """
+    from asdama_test.finetune import TowerTuner, TuneOptions, training_products
+    from asdama_test.finetune import finetune as train
+    from asdama_test.vision import Cropper
+
+    settings = configure()
+    ozon = OzonLayout(settings.data.dir / "ozon")
+    toys = training_products(
+        ozon, read_jsonl(ozon.products, OzonProduct), read_labels(ozon.labels)
+    )
+    model = settings.model
+    detector = (
+        Cropper(model.detector, model.detector_prompt, model.device)
+        if model.detector
+        else None
+    )
+    out = DataLayout(settings.data.dir).models / (
+        f"{model.embedder.split('/')[-1]}-ozon-b{blocks}.safetensors"
+    )
+    options = TuneOptions(epochs, batch, lr, holdout, seed)
+    tuner = TowerTuner(model.embedder, blocks, model.device)
+    result = train(tuner, toys, detector, options, out)
+    table = Table("эпоха", "loss", "top-1", title="Отложенные игрушки Ozon")
+    table.add_row("до обучения", "", f"{result.baseline:.0%}")
+    for row in result.epochs:
+        table.add_row(
+            str(int(row["epoch"])), f"{row['loss']:.3f}", f"{row['top1']:.0%}"
+        )
+    console.print(table)
+    console.print(f"Лучшая эпоха: {result.best_epoch}")
+    console.print(f"ASDAMA_TEST_MODEL__ADAPTER={out}")
 
 
 @app.command()

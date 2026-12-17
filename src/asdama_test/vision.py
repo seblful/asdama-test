@@ -6,6 +6,7 @@ detector removes most of that; the whole photo is embedded as well, as a fallbac
 photos the detector misreads, and a card scores its best-matching view.
 """
 
+import json
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Final, Literal, Protocol
 import numpy as np
 import torch
 from PIL import Image
+from safetensors.torch import load_file
 from transformers import (
     AutoImageProcessor,
     AutoModel,
@@ -69,10 +71,21 @@ class ToyDetector(Protocol):
 
 
 class Embedder:
-    """Embed images with a Hugging Face vision backbone into unit-length vectors."""
+    """Embed images with a Hugging Face vision backbone into unit-length vectors.
 
-    def __init__(self, model_name: str, device: str) -> None:
-        self.model_name = model_name
+    Args:
+        model_name: The Hugging Face model, or a folder holding one.
+        device: Where to run it; `auto` picks CUDA when available.
+        adapter: Fine-tuned weights of the tower's last blocks, from `finetune`;
+            its name joins the model's, so an index of the base model is refused.
+    """
+
+    def __init__(
+        self, model_name: str, device: str, adapter: Path | None = None
+    ) -> None:
+        self.model_name = (
+            model_name if adapter is None else f"{model_name}+{adapter.stem}"
+        )
         self._device = resolve_device(device)
         # Half precision halves the memory, which lets SigLIP 2 so400m fit a 4 GB
         # laptop GPU; a CPU gains nothing from it.
@@ -84,6 +97,27 @@ class Embedder:
         # Search never uses SigLIP's text tower, so only the image tower is kept;
         # DINOv2 has nothing else.
         self._tower = getattr(model, "vision_model", model).eval().to(self._device)
+        if adapter is not None:
+            self._load_adapter(adapter, model_name)
+
+    def _load_adapter(self, adapter: Path, model_name: str) -> None:
+        """Overwrite the tower's last blocks with fine-tuned weights.
+
+        Raises:
+            ValueError: The weights were trained from another model or do not fit.
+        """
+        meta = adapter.with_suffix(".json")
+        if meta.exists():
+            base = json.loads(meta.read_text(encoding="utf-8"))["base"]
+            if base != model_name:
+                msg = f"{adapter.name} was trained from {base}, not {model_name}"
+                raise ValueError(msg)
+        weights = load_file(adapter)
+        unknown = set(weights) - {name for name, _ in self._tower.named_parameters()}
+        if unknown:
+            msg = f"{adapter.name} has weights the tower lacks: {sorted(unknown)[:3]}"
+            raise ValueError(msg)
+        self._tower.load_state_dict(weights, strict=False)
 
     @torch.inference_mode()
     def embed(self, images: Sequence[Image.Image]) -> np.ndarray:
@@ -294,7 +328,8 @@ def encoder_from_settings(
         settings: Which embedder and detector to load, and on which device.
         views: Which views of a photo to embed.
     """
-    embedder = Embedder(settings.embedder, settings.device)
+    adapter = Path(settings.adapter) if settings.adapter else None
+    embedder = Embedder(settings.embedder, settings.device, adapter)
     cropper = (
         Cropper(settings.detector, settings.detector_prompt, settings.device)
         if settings.detector

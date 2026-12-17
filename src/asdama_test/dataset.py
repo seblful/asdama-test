@@ -154,6 +154,11 @@ class DataLayout:
         """Return the checked labels of the review photos."""
         return self.root / "labels" / "wildberries.jsonl"
 
+    @property
+    def models(self) -> Path:
+        """Return the folder of fine-tuned weights."""
+        return self.root / "models"
+
     def card_json(self, nm_id: int) -> Path:
         """Return the cached `card.json` of a card."""
         return self.media / "cards" / str(nm_id) / "card.json"
