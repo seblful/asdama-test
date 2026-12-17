@@ -1,58 +1,143 @@
 # asdama-test
 
-A Python project.
+Прототип для тестового задания: по фотографии игрушки находит её среди карточек ASDAMA на Wildberries. Программа печатает точное название из карточки, артикул, ссылку и фото. Если подходят несколько карточек, она показывает до трёх и сообщает, что точный товар не определён. Если подходящей карточки нет, сообщает, что товара нет в тестовой базе.
 
-## Setup
+```bash
+uv run asdama-test search photo.jpg --show
+```
 
-Needs Python 3.14+ and [uv](https://docs.astral.sh/uv/).
+## Результат
+
+Проверка на 169 фото из отзывов тестовой части, которые не участвовали в подборе порогов. Сводка — в `data/evaluation.json`, ответ на каждое фото — в `data/evaluation.csv`.
+
+| Фото из отзывов | Доля |
+|:--|--:|
+| **Товар есть в базе** (78 фото) | |
+| найден точно | 54% |
+| верная карточка среди нескольких вариантов | 3% |
+| показана чужая карточка | 1% |
+| «не найден» | 42% |
+| **Товара нет в базе** (91 фото, 75 из них — соседи по серии) | |
+| «не найден» | 87% |
+| показана чужая карточка | 13% |
+
+Верная карточка стоит первой в 73% случаев и входит в тройку лучших в 86%. Программа почти не путает карточки (1%), но осторожна: 42% фото из базы она не узнаёт. Чаще всего это фото, где игрушка в пакете, далеко или почти не отличается от соседа по серии. Пороги подобраны так, чтобы одинаково ценить находку товара из базы и отказ на чужой товар; `ASDAMA_TEST_MATCH__ACCEPT` сдвигает этот баланс.
+
+Пример на трёх фото из отзывов тестовой части: найден, несколько вариантов, нет в базе.
+
+```text
+$ uv run asdama-test search data/raw/media/review_photos/tl7zHRj1C2pqWzFCVosL/1.webp data/raw/media/review_photos/EXwNmbJkbWnkXJPqy5j3/0.webp data/raw/media/review_photos/eNak7G8Qes2PGDXMJ1ZG/0.webp
+──── data/raw/media/review_photos/tl7zHRj1C2pqWzFCVosL/1.webp ────
+Товар найден
+1. ОСД ASDAMA / очень странные дела демогоргон игрушка
+   Артикул: 578485649   Оценка: 0.170
+   Ссылка:  https://www.wildberries.ru/catalog/578485649/detail.aspx
+   Фото:    data/raw/media/cards/578485649/1.webp
+──── data/raw/media/review_photos/EXwNmbJkbWnkXJPqy5j3/0.webp ────
+Точный товар не определён: подходят несколько карточек
+1. ASDAMA 3D / meccha chameleon игрушка поза стоя
+   Артикул: 1215802867   Оценка: 0.242
+   Ссылка:  https://www.wildberries.ru/catalog/1215802867/detail.aspx
+   Фото:    data/raw/media/cards/1215802867/1.webp
+2. ASDAMA 3D / Meccha Chameleon новые позы полный комплект
+   Артикул: 1286743142   Оценка: 0.227
+   Ссылка:  https://www.wildberries.ru/catalog/1286743142/detail.aspx
+   Фото:    data/raw/media/cards/1286743142/1.webp
+3. ASDAMA 3D / meccha chameleon игрушка поза сидя
+   Артикул: 1215795839   Оценка: 0.204
+   Ссылка:  https://www.wildberries.ru/catalog/1215795839/detail.aspx
+   Фото:    data/raw/media/cards/1215795839/1.webp
+──── data/raw/media/review_photos/eNak7G8Qes2PGDXMJ1ZG/0.webp ────
+Товар не найден в тестовой базе
+Ближайшая карточка, ниже порога:
+1. ASDAMA 3D / meccha chameleon игрушка поза С
+   Артикул: 1215793039   Оценка: 0.020
+   Ссылка:  https://www.wildberries.ru/catalog/1215793039/detail.aspx
+   Фото:    data/raw/media/cards/1215793039/1.webp
+```
+
+## Как это устроено
+
+### Данные
+
+1. **Список карточек.** Каталог и поиск Wildberries закрыты антибот-защитой, поэтому список берётся из самой страницы каталога: [`scripts/export_listing.js`](scripts/export_listing.js) прокручивает [страницу ASDAMA](https://www.wildberries.ru/catalog/zdorove/ozdorovlenie/tags/asdama) в браузере и сохраняет артикулы в `data/raw/listing.json`. Получилось 559 карточек.
+1. **`collect`** скачивает со статического CDN Wildberries (те же файлы, что грузит сам сайт): `card.json` каждой карточки (точное название, бренд, товарная группа), все фото галереи, отзывы всех 160 товарных групп и фото из отзывов. Итог: 3045 фото карточек, 4653 отзыва, 1917 фото покупателей. Загрузка возобновляется с места остановки.
+1. **Разметка бесплатна.** Отзывы общие для всей товарной группы (до 30 карточек), но в каждом отзыве записан артикул, который получил покупатель. Поэтому каждое фото из отзыва точно размечено своей карточкой.
+
+### Тестовая база и проверка
+
+`split` делает выборку воспроизводимой (seed 0):
+
+- **База: 150 карточек.** Фото покупателей есть только у 107 карточек из 559. Половина из них идёт в базу: их фото проверяют, что программа находит товар. Вторая половина остаётся вне базы: их фото проверяют отказ. Остальные места занимают случайные карточки без фото, чтобы база была похожа на каталог. В базе 86 товарных групп из 160.
+- **Запросы: 354 фото из отзывов**, не больше 5 на карточку, от разных покупателей. 197 фото не из базы, и большинство из них (168) из тех же товарных групп, что и карточки базы: фигурки той же серии, другая поза или цвет. Это самый трудный случай.
+- **Калибровка и тест.** Карточки поровну делятся на две части. Пороги подбираются на калибровочной части, а результаты считаются на тестовой, которую подбор не видел.
+- **Фото карточек, которых больше нет в списке** (335 фото), никогда не служат запросами: нельзя проверить, что это не та же игрушка под новым артикулом. Они нужны индексу как «чужие» фото покупателей (см. ниже).
+
+Фото из отзывов в базу не попадают.
+
+### Поиск
+
+1. **Вырезать игрушку.** Фото карточек — это инфографика с надписями и фоном серии, а покупатели снимают игрушку в руке, в пакете или на полке. Zero-shot детектор [Grounding DINO](https://huggingface.co/IDEA-Research/grounding-dino-tiny) по запросу «a toy.» находит игрушку на обеих сторонах. Каждое фото даёт несколько видов: целиком и каждую найденную игрушку.
+1. **Векторы.** Каждый вид кодирует [SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-256). Сходство карточки с фото — лучшее косинусное сходство среди пар их видов.
+1. **Поправка CSLS.** Сырое сходство плохо отвечает на вопрос «есть ли этот товар в базе»: захламлённое фото далеко от всех карточек, включая свою, а некоторые карточки близки ко многим фото. CSLS ([Conneau et al., 2018](https://arxiv.org/abs/1710.04087)) вычитает из удвоенного сходства, насколько фото близко к карточкам вообще и насколько карточка близка к «чужим» фото покупателей вообще.
+1. **Решение.** Два порога: `accept` — с какой оценки товар считается найденным, `margin` — насколько лучшая карточка должна опережать следующую, чтобы ответ был точным. Карточки ближе к лучшей, чем `margin`, показываются как варианты (до трёх).
+
+### Что пробовали
+
+Оценка на тестовой части — среднее двух долей: найденных фото из базы (вариант среди нескольких засчитывается наполовину) и отклонённых фото не из базы. 0,5 — уровень случайного угадывания. Цифры из экспериментов на сохранённых векторах.
+
+| Вариант | Оценка | Найдено точно | Отклонено |
+|:--|--:|--:|--:|
+| DINOv2-small, фото целиком | 0,53 | 35% | 70% |
+| DINOv2-base, фото целиком | 0,53 | 33% | 73% |
+| + вырезанные игрушки | 0,55 | 29% | 79% |
+| + цветовая гистограмма (DINOv2 обучен не замечать цвет) | 0,55 | 28% | 81% |
+| + CSLS по фото покупателей | 0,69 | 44% | 92% |
+| SigLIP 2 + вырезанные игрушки | 0,64 | 36% | 91% |
+| **SigLIP 2 + вырезанные игрушки + CSLS** | **0,69** | **56%** | **82%** |
+
+SigLIP 2 выиграл на калибровочной части (0,673 против 0,643) и сам различает цвет, поэтому гистограмма стала не нужна. Не помогли: среднее по патчам DINOv2 вместо CLS-токена (top-1 упал с 63% до 45%), третья зона «показать три варианта» для средних оценок, детектор на 800 px вместо 400 (те же рамки, в 3,5 раза медленнее). CSLS по калибровочным фото давал 0,72, но это утечка — у карточек калибровочной части в опорном наборе были их собственные фото, — поэтому опорный набор взят из карточек, которых нет в списке.
+
+## Запуск
+
+Нужны Python 3.14+ и [uv](https://docs.astral.sh/uv/). Модели (≈2,2 ГБ) скачиваются с Hugging Face при первом запуске.
 
 ```bash
 uv sync
+uv run asdama-test collect       # скачать карточки, отзывы и фото по data/raw/listing.json
+uv run asdama-test split         # выбрать тестовую базу и запросы (data/split.json)
+uv run asdama-test build-index   # закодировать фото базы
+uv run asdama-test evaluate      # подобрать пороги и проверить (data/evaluation.json, .csv)
+uv run asdama-test search photo.jpg --show
 ```
 
-## Usage
+`search` печатает таблицу с названием, артикулом, ссылкой и путём к фото карточки, а `--show` открывает фото запроса рядом с найденными карточками. В `data/evaluation.csv` записан ответ на каждое тестовое фото.
+
+На CPU `build-index` идёт около 40 минут, в основном из-за детектора, а `evaluate` — около 15. На RTX 3050 Ti — 5,5 и 2 минуты; `search` загружает модели около 10 секунд, затем отвечает быстрее секунды на фото. Устройство выбирается само (`ASDAMA_TEST_MODEL__DEVICE=auto`). PyPI отдаёт для Windows только CPU-сборку torch; для GPU поставьте CUDA-сборку и запускайте без синхронизации:
 
 ```bash
-uv run asdama-test settings
-uv run asdama-test --version
+uv pip install torch --index-url https://download.pytorch.org/whl/cu130
+uv run --no-sync asdama-test build-index
 ```
 
-From Python:
+### Настройки
 
-```python
-from asdama_test.logging import get_logger, setup_logging
-from asdama_test.settings import Settings
+Все настройки — переменные окружения с префиксом `ASDAMA_TEST_`, перечислены в [`.env.example`](.env.example). Например, `ASDAMA_TEST_MODEL__EMBEDDER` меняет модель, а `ASDAMA_TEST_MATCH__ACCEPT` и `ASDAMA_TEST_MATCH__MARGIN` — пороги (`evaluate` печатает подобранные).
 
-settings = Settings()
-setup_logging(settings.logging)
-get_logger(__name__).info("started", user_id=42)
-```
+## Ограничения и что дальше
 
-## Configuration
+- **Похожие товары одной серии** — главная трудность: поза или цвет одной и той же фигурки. Программа чаще честно говорит «не найден», чем ошибается с карточкой.
+- **Шум в отзывах.** Покупатели снимают упаковку, другой товар или игрушку издалека; такие фото остаются в проверке.
+- **Дообучение.** Собранные данные (1917 размеченных фото покупателей) позволяют дообучить проекцию поверх SigLIP 2 на парах «фото покупателя — фото карточки». Это следующий шаг с наибольшим ожидаемым эффектом.
 
-Settings come from environment variables such as `ASDAMA_TEST_LOGGING__FORMAT=json`, where the upper-cased package name prefixes every variable and `__` separates a group from its field. The application reads no dotenv file itself; uv loads one into the environment when you select it:
+## Разработка
 
 ```bash
-cp .env.example .env   # local overrides, gitignored
-uv run --env-file .env asdama-test settings
+uv run prek run --all-files --hook-stage manual   # все проверки: линтер, типы, тесты
 ```
 
-Set `UV_ENV_FILE=.env` to select it for every `uv run`. Variables already set in the shell win over the file. A missing file, or a misspelled key inside a group, fails at startup.
+Модули в `src/asdama_test/`: `wildberries` (адреса CDN), `collect` (загрузка), `dataset` (записи и пути), `split` (выборка), `vision` (детектор и векторы), `index` (индекс и CSLS), `matcher` (решение), `evaluate` (метрики и калибровка), `cli`.
 
-To add a setting, add a field to a group in `src/asdama_test/settings.py` (use `SecretStr` for secrets) and list it in `.env.example`. A test checks that they match. To read a TOML file as well, override `settings_customise_sources` on `Settings`, as the [pydantic-settings documentation](https://docs.pydantic.dev/latest/concepts/pydantic_settings/#customise-settings-sources) shows.
+## Лицензия
 
-## Logging
-
-Logs go to stderr as text, or as JSON with `ASDAMA_TEST_LOGGING__FORMAT=json`. `ASDAMA_TEST_LOGGING__LEVEL` sets the lowest level that is logged, in any letter case. Python warnings are logged too.
-
-## Development
-
-```bash
-uv run prek run --all-files --hook-stage manual   # every check
-```
-
-Commits run lint, import rules, formatting and types, and check that the message is a [Conventional Commit](https://www.conventionalcommits.org/); pushes run the tests.
-
-## License
-
-MIT, see the `LICENSE` file.
+MIT, см. `LICENSE`.
