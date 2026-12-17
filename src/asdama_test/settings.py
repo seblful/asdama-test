@@ -41,7 +41,8 @@ class ModelSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     embedder: str = Field(
-        default="facebook/dinov2-base", description="Hugging Face image embedding model"
+        default="google/siglip2-base-patch16-256",
+        description="Hugging Face image embedding model",
     )
     detector: str = Field(
         default="IDEA-Research/grounding-dino-tiny",
@@ -49,12 +50,6 @@ class ModelSettings(BaseModel):
     )
     detector_prompt: str = Field(
         default="a toy.", description="What the detector looks for"
-    )
-    color_weight: float = Field(
-        default=0.2,
-        ge=0,
-        lt=1,
-        description="Share of the colour histogram in view similarity",
     )
     device: Literal["auto", "cpu", "cuda"] = Field(
         default="auto", description="Torch device; auto picks CUDA when available"

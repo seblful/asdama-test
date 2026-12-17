@@ -4,9 +4,6 @@ Catalog photos are infographics (banners, logos, a series-wide template) and rev
 photos show the toy in a hand, a bag or a box. Cropping the toy with a zero-shot
 detector removes most of that; the whole photo is embedded as well, as a fallback for
 photos the detector misreads, and a card scores its best-matching view.
-
-DINOv2 is trained to ignore colour, yet ASDAMA prints one model in several filament
-colours, so each view also carries a small colour histogram.
 """
 
 from collections.abc import Iterator, Sequence
@@ -35,11 +32,6 @@ Box = tuple[int, int, int, int]
 
 _BATCH: Final = 16
 _PROGRESS_EVERY: Final = 4 * _BATCH
-_COLOR_BINS: Final = (12, 4, 4)  # hue, saturation, value
-_COLOR_SIDE: Final = 64
-# Weights pixels towards the middle, where a crop's toy is, away from its background.
-_yy, _xx = np.mgrid[0:_COLOR_SIDE, 0:_COLOR_SIDE] / (_COLOR_SIDE - 1)
-_CENTER: Final = np.exp(-((_xx - 0.5) ** 2 + (_yy - 0.5) ** 2) / (2 * 0.25**2)).ravel()
 
 
 def resolve_device(device: str) -> str:
@@ -52,19 +44,6 @@ def resolve_device(device: str) -> str:
 def _batches[T](items: Sequence[T], size: int) -> Iterator[Sequence[T]]:
     for start in range(0, len(items), size):
         yield items[start : start + size]
-
-
-def color_histogram(image: Image.Image) -> np.ndarray:
-    """Return a centre-weighted HSV histogram as a unit-length vector.
-
-    The vector is the square root of the normalized histogram, so the dot product of
-    two of them is their Bhattacharyya coefficient: colour mixes into cosine
-    similarity like any other embedding.
-    """
-    small = image.resize((_COLOR_SIDE, _COLOR_SIDE)).convert("HSV")
-    hsv = np.asarray(small, dtype=np.float32).reshape(-1, 3) / 256
-    hist, _ = np.histogramdd(hsv, bins=_COLOR_BINS, range=[(0, 1)] * 3, weights=_CENTER)
-    return np.sqrt(hist.ravel() / hist.sum()).astype(np.float32)
 
 
 class ImageEmbedder(Protocol):
@@ -206,8 +185,6 @@ class PhotoEncoder:
         embedder: Turns a view into a shape vector.
         cropper: Finds the toys; without one every photo is a single full view.
         views: Which views of a photo to embed.
-        color_weight: Share of the colour histogram in the cosine similarity of two
-            views; the shape embedding gets the rest.
     """
 
     def __init__(
@@ -215,12 +192,10 @@ class PhotoEncoder:
         embedder: ImageEmbedder,
         cropper: ToyDetector | None,
         views: Views = "both",
-        color_weight: float = 0.0,
     ) -> None:
         self.embedder = embedder
         self._cropper = cropper
         self._views = views
-        self._color_weight = color_weight
 
     def views(self, image: Image.Image) -> list[Image.Image]:
         """Return the images that stand for one photo."""
@@ -228,15 +203,6 @@ class PhotoEncoder:
         if self._views == "full" or not crops:
             return [image]
         return crops if self._views == "crops" else [image, *crops]
-
-    def vectors(self, images: Sequence[Image.Image]) -> np.ndarray:
-        """Return one unit-length row per image: shape and colour, weighted."""
-        shape = self.embedder.embed(images)
-        if not self._color_weight:
-            return shape
-        color = np.stack([color_histogram(image) for image in images])
-        w = self._color_weight
-        return np.hstack([np.sqrt(1 - w) * shape, np.sqrt(w) * color])
 
     def encode(self, paths: Sequence[Path]) -> EncodedPhotos:
         """Embed every view of every photo, a batch of photos at a time."""
@@ -248,7 +214,7 @@ class PhotoEncoder:
                 views = self.views(load_image(path))
                 images.extend(views)
                 owners.extend([owner] * len(views))
-            vectors.append(self.vectors(images))
+            vectors.append(self.embedder.embed(images))
             done = min(start + _BATCH, len(paths))
             if len(paths) > _BATCH and (
                 done % _PROGRESS_EVERY == 0 or done == len(paths)
@@ -273,4 +239,4 @@ def encoder_from_settings(
         if settings.detector
         else None
     )
-    return PhotoEncoder(embedder, cropper, views, settings.color_weight)
+    return PhotoEncoder(embedder, cropper, views)

@@ -8,7 +8,7 @@ from PIL import Image
 
 from asdama_test.dataset import DataLayout
 from asdama_test.index import CatalogIndex, build_index
-from asdama_test.vision import PhotoEncoder, Views, color_histogram
+from asdama_test.vision import PhotoEncoder, Views
 from tests.fakes import ColorEmbedder, HalvesDetector, make_card, save_photo
 
 RED, GREEN, BLUE = (255, 0, 0), (0, 255, 0), (0, 0, 255)
@@ -122,22 +122,3 @@ def test_encoder_tags_each_vector_with_its_photo(tmp_path: Path) -> None:
 
     assert encoded.owners.tolist() == [0, 0, 0, 1, 1, 1, 2, 2, 2]
     assert encoded.of(1).shape == (3, 3)
-
-
-def test_colour_weight_mixes_into_unit_vectors() -> None:
-    """With colour mixed in, rows stay unit length and tell red from blue."""
-    encoder = PhotoEncoder(ColorEmbedder(), None, color_weight=0.3)
-    red, red_too, blue = (Image.new("RGB", (32, 32), c) for c in (RED, RED, BLUE))
-
-    rows = encoder.vectors([red, red_too, blue])
-
-    np.testing.assert_allclose(np.linalg.norm(rows, axis=1), 1, rtol=1e-5)
-    assert rows[0] @ rows[1] == pytest.approx(1.0)
-    assert rows[0] @ rows[2] < 0.1
-
-
-def test_colour_histogram_is_a_unit_vector() -> None:
-    """Its square-root form makes it unit length whatever the image."""
-    histogram = color_histogram(Image.new("RGB", (50, 30), (120, 200, 30)))
-
-    assert np.linalg.norm(histogram) == pytest.approx(1.0)
