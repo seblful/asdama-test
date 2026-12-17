@@ -22,7 +22,7 @@ dependencies = [
     "structlog>=24.1.0",
     "pydantic>=2.7.0",
     "pydantic-settings>=2.14.2",
-    "torch>=2.15.0",
+    "torch>=2.15.0,<2.16",
     "transformers>=5.27.1",
     "pillow>=13.0.0",
     "numpy>=2.5.5",
@@ -54,6 +54,17 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "asdama_test"
+
+# PyPI's Windows torch runs on the CPU only, while its Linux wheels bundle CUDA. Taking
+# the Windows build from PyTorch's CUDA index keeps a plain `uv sync` (and every hook
+# that runs `uv run`) from swapping the GPU build out.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cuda", marker = "sys_platform == 'win32'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
