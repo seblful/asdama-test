@@ -44,7 +44,7 @@ export function QueryPhoto({
           }}
         >
           <span
-            className={`absolute -top-2.5 -left-2.5 grid size-5 place-items-center rounded-full text-[11px] font-semibold shadow ring-1 ring-black/10 ${
+            className={`absolute top-1 left-1 grid size-5 place-items-center rounded-full text-[11px] font-semibold shadow ring-1 ring-black/10 ${
               mark.matched ? "bg-white text-zinc-900" : "bg-zinc-700 text-white"
             }`}
           >

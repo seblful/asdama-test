@@ -174,6 +174,7 @@ def test_blank_queries_are_photos_with_no_toy_to_find() -> None:
     labels = {
         "raw/r1/0.webp": label("raw/r1/0.webp", "unusable"),
         "raw/r2/0.webp": label("raw/r2/0.webp"),
+        "raw/r3/0.webp": label("raw/r3/0.webp", "unusable", other_toys=True),
     }
 
     (blank,) = blank_queries(labels)

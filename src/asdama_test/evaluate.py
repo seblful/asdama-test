@@ -299,6 +299,7 @@ def blank_queries(labels: Mapping[str, PhotoLabel]) -> list[Query]:
     """Return the labelled photos with no toy to recognise, as queries to reject.
 
     None of them is ever a calibration query, so they test the thresholds fairly.
+    Photos that show other toys are left out, since one of those may be in the base.
     """
     return [
         Query(
@@ -310,7 +311,8 @@ def blank_queries(labels: Mapping[str, PhotoLabel]) -> list[Query]:
             part="test",
         )
         for label in labels.values()
-        if label.verdict == "unusable"
+        # Beside other toys, a card may be right for one of them.
+        if label.verdict == "unusable" and not label.other_toys
     ]
 
 

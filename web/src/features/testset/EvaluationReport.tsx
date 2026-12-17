@@ -21,7 +21,7 @@ function EdgeCases({ edges }: { edges: EdgeSummary }) {
         </h2>
         <p className="text-zinc-500">
           Покупатели снимают игрушку рядом с другими покупками, в пакете или
-          вовсе без неё. Каждое фото проверили два разметчика.
+          так, что её не узнать. Каждое фото проверили два разметчика.
         </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
@@ -36,9 +36,9 @@ function EdgeCases({ edges }: { edges: EdgeSummary }) {
           hint={`из ${edges.single} фото одной игрушки`}
         />
         <StatTile
-          label="Нет игрушки — карточка не показана"
+          label="Игрушку не узнать — карточка не показана"
           value={formatPercent(edges.no_toy_quiet)}
-          hint={`из ${edges.no_toy} фото коробок, пакетов и размытых кадров`}
+          hint={`из ${edges.no_toy} фото: закрытые коробки, пакеты, размытые кадры`}
         />
       </div>
     </section>

@@ -28,7 +28,7 @@ function passes(photo: ReviewPhoto, filter: Filter): boolean {
 /** What the corner badge of a photo says: no toy, or whether its card is in the base. */
 function badgeText(photo: ReviewPhoto): string {
   if (photo.scene === "no_toy") {
-    return "нет игрушки";
+    return "не узнать";
   }
   return photo.truth.in_base ? "в базе" : "нет в базе";
 }
@@ -36,7 +36,7 @@ function badgeText(photo: ReviewPhoto): string {
 /** How a photo is read out: its card, and what a right answer for it is. */
 function describe(photo: ReviewPhoto): string {
   if (photo.scene === "no_toy") {
-    return `${photo.truth.title} — на фото нет игрушки`;
+    return `${photo.truth.title} — игрушку на фото не узнать`;
   }
   return `${photo.truth.title} — ${
     photo.truth.in_base ? "товар есть в базе" : "товара нет в базе"
@@ -75,7 +75,8 @@ export function ReviewPhotoPicker({
             Живые фото из отзывов на Wildberries. В базу они не входят и при
             настройке не использовались; для каждого известно, какой товар
             получил покупатель, а два разметчика проверили, что на фото: одна
-            игрушка, несколько или ни одной.
+            игрушка, несколько, или её не узнать — коробка, пакет, размытый
+            кадр.
           </p>
         </div>
         <SegmentedControl
@@ -94,7 +95,7 @@ export function ReviewPhotoPicker({
               label: "Несколько игрушек",
               count: count("several"),
             },
-            { value: "blank", label: "Без игрушки", count: count("blank") },
+            { value: "blank", label: "Не узнать", count: count("blank") },
           ]}
         />
       </div>

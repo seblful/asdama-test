@@ -26,14 +26,14 @@ test("a false match outside the base names the series nearby", () => {
   expect(screen.getByText(/там есть товары той же серии/)).toBeDefined();
 });
 
-test("a photo with no toy is right only when no card is shown", () => {
+test("a photo whose toy cannot be recognised is right only with no card", () => {
   const photo = makePhoto({ scene: "no_toy" });
 
   render(<TruthCheck checked={makeChecked({ photo, outcome: "rejected" })} />);
 
   expect(
     screen.getByText(
-      "Ответ верный: на фото нет игрушки, и карточка не показана",
+      "Ответ верный: игрушку на фото не узнать, и карточка не показана",
     ),
   ).toBeDefined();
   expect(screen.getByText(/верный ответ: ничего не показывать/)).toBeDefined();

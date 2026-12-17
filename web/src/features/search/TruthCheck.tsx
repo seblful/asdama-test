@@ -2,16 +2,16 @@ import type { CheckedAnswer } from "../../api/client";
 import { StatusIcon } from "../../ui/StatusIcon";
 import { OUTCOMES } from "../testset/outcomes";
 
-/** The outcome of a photo with no toy, which no card can be right for. */
+/** The outcome of a photo whose toy cannot be recognised, which no card is right for. */
 const NO_TOY_VERDICTS = {
-  quiet: "Ответ верный: на фото нет игрушки, и карточка не показана",
-  shown: "Ошибка: на фото нет игрушки, но показана карточка",
+  quiet: "Ответ верный: игрушку на фото не узнать, и карточка не показана",
+  shown: "Ошибка: игрушку на фото не узнать, но показана карточка",
 } as const;
 
 /** Where the buyer's card is relative to the base, which says what a right answer is. */
 function whereTheCardIs({ photo }: CheckedAnswer): string {
   if (photo.scene === "no_toy") {
-    return "но на фото игрушки не видно — верный ответ: ничего не показывать";
+    return "но на фото её не узнать — верный ответ: ничего не показывать";
   }
   if (photo.truth.in_base) {
     return "есть в тестовой базе";

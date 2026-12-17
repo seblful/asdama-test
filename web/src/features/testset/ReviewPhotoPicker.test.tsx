@@ -51,7 +51,7 @@ test("a click picks the photo and marks it chosen", async () => {
   ).toBe("true");
 });
 
-test("filters the hard photos: several toys, or none at all", async () => {
+test("filters the hard photos: several toys, or one that cannot be recognised", async () => {
   const user = userEvent.setup();
   const photos = [
     makePhoto({ id: "a", scene: "several_toys" }),
@@ -60,8 +60,8 @@ test("filters the hard photos: several toys, or none at all", async () => {
   ];
   render(<ReviewPhotoPicker photos={photos} onSelect={vi.fn()} />);
 
-  await user.click(screen.getByRole("button", { name: "Без игрушки 1" }));
-  expect(screen.getAllByText("нет игрушки")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Не узнать 1" }));
+  expect(screen.getAllByText("не узнать")).toHaveLength(1);
   await user.click(screen.getByRole("button", { name: "Несколько игрушек 1" }));
   expect(screen.getAllByRole("img")).toHaveLength(1);
   await user.click(screen.getByRole("button", { name: "В базе 2" }));
