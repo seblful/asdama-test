@@ -10,6 +10,7 @@ from asdama_test.evaluate import (
     blank_queries,
     calibrate,
     cross_validate,
+    crowded_queries,
     edge_report,
     fair,
     judge,
@@ -18,7 +19,7 @@ from asdama_test.evaluate import (
 from asdama_test.labels import PhotoLabel
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict
 from asdama_test.search import PhotoRanking, ToyRanking
-from asdama_test.split import Query
+from asdama_test.split import Query, Split
 from asdama_test.vision import PhotoEncoder
 from tests.fakes import ColorEmbedder, make_card, make_review, palette, write_dataset
 
@@ -190,3 +191,41 @@ def test_edge_report_judges_several_toys_and_none() -> None:
     assert (edges.single, edges.extra_items) == (1, 0.0)
     assert (edges.no_toy, edges.no_toy_quiet, edges.no_toy_flagged) == (1, 1.0, 0.0)
     assert edges.toy_flagged == 0.0
+
+
+def test_crowded_queries_skip_calibration_and_other_cards() -> None:
+    """Crowded photos of base cards count, from the test part or from no part."""
+    split = Split.model_validate(
+        {
+            "seed": 0,
+            "base": [1, 2],
+            "queries": [
+                {**query(1, in_base=True).model_dump(), "part": "calibration"},
+                {**query(2, in_base=True).model_dump(), "photo": "2-test.webp"},
+            ],
+            "reference": [],
+        }
+    )
+    labels = {
+        name: PhotoLabel.model_validate(
+            {
+                "photo": name,
+                "product": product,
+                "verdict": "same",
+                "packaged": False,
+                "other_toys": True,
+                "agreed": True,
+            }
+        )
+        for name, product in [
+            ("1.webp", 1),
+            ("2-test.webp", 2),
+            ("r9/0.webp", 2),
+            ("r8/0.webp", 3),
+        ]
+    }
+
+    crowded = crowded_queries(split, labels)
+
+    assert [q.photo for q in crowded] == ["2-test.webp", "r9/0.webp"]
+    assert all(q.in_base for q in crowded)

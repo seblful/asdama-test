@@ -211,6 +211,7 @@ def edge_report(
     ranked: Sequence[RankedQuery],
     no_toy: Sequence[RankedQuery],
     thresholds: Thresholds,
+    crowded: Sequence[RankedQuery] | None = None,
 ) -> EdgeReport:
     """Judge the per-toy answers on labelled photos.
 
@@ -218,9 +219,12 @@ def edge_report(
         ranked: Labelled queries; those without a label are skipped.
         no_toy: Photos with nothing to recognise.
         thresholds: The decision thresholds to apply.
+        crowded: Photos of base cards with other toys beside; by default the
+            labelled queries that show other toys.
     """
     single = [r for r in ranked if r.label and not r.label.other_toys]
-    multi = [r for r in ranked if r.label and r.label.other_toys and r.query.in_base]
+    pool = ranked if crowded is None else crowded
+    multi = [r for r in pool if r.label and r.label.other_toys and r.query.in_base]
 
     def shown(result: SearchResult) -> set[int]:
         return {c.nm_id for toy in result.answers for c in toy.decision.candidates}
@@ -307,6 +311,33 @@ def blank_queries(labels: Mapping[str, PhotoLabel]) -> list[Query]:
     ]
 
 
+def crowded_queries(split: Split, labels: Mapping[str, PhotoLabel]) -> list[Query]:
+    """Return labelled photos of base cards with other toys beside them.
+
+    A test part holds few such photos, so photos that were never queries count too;
+    only calibration photos are left out, though thresholds are all they tune.
+    """
+    base = set(split.base)
+    calibration = {query.photo for query in split.part("calibration")}
+    test = {query.photo: query for query in split.part("test")}
+    return [
+        test.get(label.photo)
+        or Query(
+            photo=label.photo,
+            review_id=Path(label.photo).parent.name,
+            nm_id=label.product,
+            in_base=True,
+            sibling_in_base=False,
+            part="test",
+        )
+        for label in labels.values()
+        if label.verdict == "same"
+        and label.other_toys
+        and label.product in base
+        and label.photo not in calibration
+    ]
+
+
 @dataclass(frozen=True)
 class Evaluation:
     """Both parts of a split ranked, and the thresholds its calibration part chose.
@@ -316,16 +347,19 @@ class Evaluation:
         test: The test photos that show the received toy.
         thresholds: What the calibration photos chose.
         no_toy: Labelled photos with no toy to recognise.
+        crowded: Labelled photos of base cards with other toys beside them.
     """
 
     calibration: list[RankedQuery]
     test: list[RankedQuery]
     thresholds: Thresholds
     no_toy: list[RankedQuery]
+    crowded: list[RankedQuery]
 
     def edges(self, thresholds: Thresholds | None = None) -> EdgeReport:
         """Return how the test answers cope with several toys and with none."""
-        return edge_report(self.test, self.no_toy, thresholds or self.thresholds)
+        chosen = thresholds or self.thresholds
+        return edge_report(self.test, self.no_toy, chosen, self.crowded)
 
 
 def evaluate_split(
@@ -347,7 +381,8 @@ def evaluate_split(
     parts = (fair(split.part(name), labels) for name in ("calibration", "test"))
     calibration, test = (rank_queries(searcher, root, part, labels) for part in parts)
     no_toy = rank_queries(searcher, root, blank_queries(labels), labels)
-    return Evaluation(calibration, test, calibrate(calibration), no_toy)
+    crowded = rank_queries(searcher, root, crowded_queries(split, labels), labels)
+    return Evaluation(calibration, test, calibrate(calibration), no_toy, crowded)
 
 
 @dataclass(frozen=True)
