@@ -26,3 +26,10 @@ def test_card_urls_hang_off_the_image_base() -> None:
     assert wb.card_json_url(base) == f"{base}/info/ru/card.json"
     assert wb.card_photo_url(base, 2) == f"{base}/images/big/2.webp"
     assert wb.product_url(1215798991).endswith("/catalog/1215798991/detail.aspx")
+
+
+def test_image_base_points_at_the_geo_cdn() -> None:
+    """Any card's folder is addressed by its volume and part on the geo CDN."""
+    assert wb.image_base(1215798991) == (
+        "https://mns-basket-cdn-02.geobasket.net/vol12157/part1215798/1215798991"
+    )

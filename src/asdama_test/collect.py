@@ -17,7 +17,6 @@ from asdama_test import wildberries as wb
 from asdama_test.dataset import (
     Card,
     DataLayout,
-    ListingItem,
     Review,
     load_listing,
     write_jsonl,
@@ -35,6 +34,7 @@ class CollectStats:
     """What a collection run ended up with on disk."""
 
     cards: int
+    unlisted_cards: int
     card_photos: int
     reviews: int
     review_photos: int
@@ -109,13 +109,11 @@ async def _gather[T](tasks: Iterable[Awaitable[T]]) -> list[T]:
 
 
 async def _fetch_card(
-    dl: _Downloader, layout: DataLayout, item: ListingItem
+    dl: _Downloader, layout: DataLayout, nm_id: int, image_base: str
 ) -> Card | None:
     """Fetch and parse one card's metadata."""
-    data = await dl.json(
-        wb.card_json_url(item.image_base), layout.card_json(item.nm_id)
-    )
-    return None if data is None else Card.from_card_json(data, item.image_base)
+    data = await dl.json(wb.card_json_url(image_base), layout.card_json(nm_id))
+    return None if data is None else Card.from_card_json(data, image_base)
 
 
 async def _fetch_reviews(
@@ -127,6 +125,16 @@ async def _fetch_reviews(
     return [Review.from_feedback(feedback, imt_id) for feedback in feedbacks]
 
 
+async def _fetch_cards(
+    dl: _Downloader, layout: DataLayout, folders: list[tuple[int, str]]
+) -> list[Card]:
+    """Fetch the cards at these CDN folders, sorted by article; missing ones drop."""
+    fetched = await _gather(
+        _fetch_card(dl, layout, nm_id, base) for nm_id, base in folders
+    )
+    return sorted((card for card in fetched if card), key=lambda c: c.nm_id)
+
+
 async def collect(
     layout: DataLayout,
     *,
@@ -134,6 +142,10 @@ async def collect(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> CollectStats:
     """Download cards, gallery photos, reviews and review photos of the listing.
+
+    Reviews also cover variants that have left the listing. Their cards are fetched
+    too, into a file of their own: their buyer photos are never queried, which makes
+    them clean material for training without touching the test.
 
     Args:
         layout: Where the listing is read from and everything is written to.
@@ -150,18 +162,10 @@ async def collect(
     ) as client:
         dl = _Downloader(client, concurrency)
 
-        fetched = await _gather(_fetch_card(dl, layout, item) for item in listing)
-        cards = sorted((card for card in fetched if card), key=lambda c: c.nm_id)
-        log.info("cards fetched", cards=len(cards), listed=len(listing))
-
-        card_photos = await _gather(
-            dl.file(
-                wb.card_photo_url(card.image_base, i), layout.card_photo(card.nm_id, i)
-            )
-            for card in cards
-            for i in range(1, card.photo_count + 1)
+        cards = await _fetch_cards(
+            dl, layout, [(item.nm_id, item.image_base) for item in listing]
         )
-        log.info("card photos downloaded", photos=sum(card_photos))
+        log.info("cards fetched", cards=len(cards), listed=len(listing))
 
         groups = sorted({card.imt_id for card in cards})
         per_group = await _gather(
@@ -169,6 +173,22 @@ async def collect(
         )
         reviews = [review for group in per_group for review in group]
         log.info("reviews fetched", reviews=len(reviews), groups=len(groups))
+
+        listed = {card.nm_id for card in cards}
+        missing = sorted({review.nm_id for review in reviews} - listed)
+        unlisted = await _fetch_cards(
+            dl, layout, [(nm_id, wb.image_base(nm_id)) for nm_id in missing]
+        )
+        log.info("unlisted cards fetched", cards=len(unlisted), reviewed=len(missing))
+
+        card_photos = await _gather(
+            dl.file(
+                wb.card_photo_url(card.image_base, i), layout.card_photo(card.nm_id, i)
+            )
+            for card in [*cards, *unlisted]
+            for i in range(1, card.photo_count + 1)
+        )
+        log.info("card photos downloaded", photos=sum(card_photos))
 
         review_photos = await _gather(
             dl.file(wb.review_photo_url(key), layout.review_photo(review.review_id, i))
@@ -178,9 +198,11 @@ async def collect(
         log.info("review photos downloaded", photos=sum(review_photos))
 
     write_jsonl(layout.cards, cards)
+    write_jsonl(layout.unlisted_cards, unlisted)
     write_jsonl(layout.reviews, reviews)
     return CollectStats(
         cards=len(cards),
+        unlisted_cards=len(unlisted),
         card_photos=sum(card_photos),
         reviews=len(reviews),
         review_photos=sum(review_photos),

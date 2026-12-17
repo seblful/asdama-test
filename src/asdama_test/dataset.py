@@ -118,6 +118,11 @@ class DataLayout:
         return self.root / "raw" / "cards.jsonl"
 
     @property
+    def unlisted_cards(self) -> Path:
+        """Return the cards of reviewed variants that the listing no longer shows."""
+        return self.root / "raw" / "unlisted_cards.jsonl"
+
+    @property
     def reviews(self) -> Path:
         """Return the reviews, one JSON object per line."""
         return self.root / "raw" / "reviews.jsonl"

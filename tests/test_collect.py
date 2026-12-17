@@ -28,12 +28,18 @@ REVIEWS = {
             "photos": [{"key": "3/p1"}],
         },
         {"id": "r2", "nmId": 200, "createdDate": "2026-12-02T00:00:00Z"},
+        {
+            "id": "r3",
+            "nmId": 300,
+            "createdDate": "2026-12-03T00:00:00Z",
+            "photos": [{"key": "3/p3"}],
+        },
     ]
 }
 
 
 class FakeCdn:
-    """Serve one plain card, one card behind a redirect, and their review list."""
+    """Serve plain cards, one card behind a redirect, and their review list."""
 
     def __init__(self) -> None:
         self.requests: list[str] = []
@@ -80,14 +86,27 @@ def test_collect_downloads_cards_photos_and_reviews(layout: DataLayout) -> None:
 
     assert (stats.cards, stats.card_photos, stats.reviews, stats.review_photos) == (
         2,
-        4,
+        6,
+        3,
         2,
-        1,
     )
     assert stats.failed_downloads == 0
     assert [c.nm_id for c in read_jsonl(layout.cards, Card)] == [100, 200]
-    assert [r.review_id for r in read_jsonl(layout.reviews, Review)] == ["r1", "r2"]
+    reviews = read_jsonl(layout.reviews, Review)
+    assert [r.review_id for r in reviews] == ["r1", "r2", "r3"]
     assert layout.review_photo("r1", 0).read_bytes() == b"webp"
+
+
+def test_collect_fetches_reviewed_cards_missing_from_the_listing(
+    layout: DataLayout,
+) -> None:
+    """A reviewed variant outside the listing is found on the geo CDN, kept apart."""
+    stats = asyncio.run(collect(layout, transport=httpx.MockTransport(FakeCdn())))
+
+    unlisted = read_jsonl(layout.unlisted_cards, Card)
+    assert stats.unlisted_cards == 1
+    assert [(c.nm_id, c.image_base) for c in unlisted] == [(300, wb.image_base(300))]
+    assert layout.card_photo(300, 2).read_bytes() == b"webp"
 
 
 def test_collect_skips_what_is_already_on_disk(layout: DataLayout) -> None:
@@ -108,5 +127,5 @@ def test_collect_counts_files_that_never_arrive(layout: DataLayout) -> None:
     stats = asyncio.run(collect(layout, transport=httpx.MockTransport(cdn)))
 
     assert stats.failed_downloads == 1
-    assert stats.card_photos == 3
+    assert stats.card_photos == 5
     assert not list(layout.media.rglob("*.part"))
