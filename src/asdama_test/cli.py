@@ -34,6 +34,8 @@ from asdama_test.index import CatalogIndex
 from asdama_test.index import build_index as build_catalog_index
 from asdama_test.logging import get_logger, setup_logging
 from asdama_test.matcher import Candidate, Thresholds, Verdict, decide
+from asdama_test.ozon import OzonLayout
+from asdama_test.ozon import collect_ozon as collect_ozon_photos
 from asdama_test.preview import side_by_side
 from asdama_test.search import Searcher, SearchResult
 from asdama_test.settings import Settings
@@ -109,6 +111,17 @@ def collect() -> None:
     settings = configure()
     layout = DataLayout(settings.data.dir)
     stats = asyncio.run(collect_dataset(layout, concurrency=settings.data.concurrency))
+    console.print(stats)
+
+
+@app.command("collect-ozon")
+def collect_ozon() -> None:
+    """Download the photos of the Ozon toys that scripts/export_ozon.js exported."""
+    settings = configure()
+    layout = OzonLayout(settings.data.dir / "ozon")
+    stats = asyncio.run(
+        collect_ozon_photos(layout, concurrency=settings.data.concurrency)
+    )
     console.print(stats)
 
 

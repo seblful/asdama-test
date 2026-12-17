@@ -41,7 +41,7 @@ class CollectStats:
     failed_downloads: int
 
 
-class _Downloader:
+class Downloader:
     """A polite HTTP client: bounded concurrency, retries, and an on-disk cache."""
 
     def __init__(self, client: httpx.AsyncClient, concurrency: int) -> None:
@@ -90,6 +90,23 @@ class _Downloader:
         return True
 
 
+def http_client(
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> httpx.AsyncClient:
+    """Return the HTTP client every collector uses.
+
+    Args:
+        transport: A transport to use instead of the network, for tests.
+    """
+    # Some listed image folders sit on a geo CDN that redirects to the main one.
+    return httpx.AsyncClient(
+        headers={"User-Agent": _USER_AGENT},
+        timeout=30,
+        follow_redirects=True,
+        transport=transport,
+    )
+
+
 def _is_transient(status: int) -> bool:
     """Tell whether a failed status is worth retrying."""
     return status == httpx.codes.TOO_MANY_REQUESTS or status >= 500
@@ -109,7 +126,7 @@ async def _gather[T](tasks: Iterable[Awaitable[T]]) -> list[T]:
 
 
 async def _fetch_card(
-    dl: _Downloader, layout: DataLayout, nm_id: int, image_base: str
+    dl: Downloader, layout: DataLayout, nm_id: int, image_base: str
 ) -> Card | None:
     """Fetch and parse one card's metadata."""
     data = await dl.json(wb.card_json_url(image_base), layout.card_json(nm_id))
@@ -117,7 +134,7 @@ async def _fetch_card(
 
 
 async def _fetch_reviews(
-    dl: _Downloader, layout: DataLayout, imt_id: int
+    dl: Downloader, layout: DataLayout, imt_id: int
 ) -> list[Review]:
     """Fetch and parse the review list of one product group."""
     data = await dl.json(wb.reviews_url(imt_id), layout.reviews_json(imt_id))
@@ -126,7 +143,7 @@ async def _fetch_reviews(
 
 
 async def _fetch_cards(
-    dl: _Downloader, layout: DataLayout, folders: list[tuple[int, str]]
+    dl: Downloader, layout: DataLayout, folders: list[tuple[int, str]]
 ) -> list[Card]:
     """Fetch the cards at these CDN folders, sorted by article; missing ones drop."""
     fetched = await _gather(
@@ -153,14 +170,8 @@ async def collect(
         transport: An httpx transport to use instead of the network, for tests.
     """
     listing = load_listing(layout.listing)
-    # Some listed image folders sit on a geo CDN that redirects to the main one.
-    async with httpx.AsyncClient(
-        headers={"User-Agent": _USER_AGENT},
-        timeout=30,
-        follow_redirects=True,
-        transport=transport,
-    ) as client:
-        dl = _Downloader(client, concurrency)
+    async with http_client(transport) as client:
+        dl = Downloader(client, concurrency)
 
         cards = await _fetch_cards(
             dl, layout, [(item.nm_id, item.image_base) for item in listing]

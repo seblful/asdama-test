@@ -54,6 +54,8 @@ CLAUDE.local.md
 data/raw/media/
 data/raw/reviews.jsonl
 data/index/
+data/ozon/export.json
+data/ozon/media/
 outputs/
 
 # OS

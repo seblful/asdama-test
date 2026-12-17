@@ -12,11 +12,13 @@ from pydantic import BaseModel, ConfigDict
 from asdama_test.wildberries import product_url
 
 
-class _Record(BaseModel):
+class Record(BaseModel):
+    """A frozen record that rejects fields it does not know."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class ListingItem(_Record):
+class ListingItem(Record):
     """A card as exported from the catalog page in the browser."""
 
     nm_id: int
@@ -24,7 +26,7 @@ class ListingItem(_Record):
     listing_title: str = ""
 
 
-class Card(_Record):
+class Card(Record):
     """One Wildberries product card, identified by its article number (`nm_id`)."""
 
     nm_id: int
@@ -63,7 +65,7 @@ class Card(_Record):
         )
 
 
-class Review(_Record):
+class Review(Record):
     """A buyer review; `nm_id` is the exact variant the buyer received."""
 
     review_id: str
