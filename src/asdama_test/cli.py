@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from asdama_test import PROJECT_NAME, __version__
@@ -29,9 +30,9 @@ from asdama_test.evaluate import (
 from asdama_test.index import CatalogIndex
 from asdama_test.index import build_index as build_catalog_index
 from asdama_test.logging import get_logger, setup_logging
-from asdama_test.matcher import Thresholds, Verdict, decide
+from asdama_test.matcher import Candidate, Thresholds, Verdict, decide
 from asdama_test.preview import side_by_side
-from asdama_test.search import Searcher
+from asdama_test.search import Searcher, SearchResult
 from asdama_test.settings import Settings
 from asdama_test.split import Query, Split, make_split
 
@@ -159,41 +160,54 @@ def build_index() -> None:
 
 @app.command()
 def search(
-    photo: Annotated[
-        Path, typer.Argument(exists=True, dir_okay=False, help="Toy photo.")
+    photos: Annotated[
+        list[Path],
+        typer.Argument(exists=True, dir_okay=False, help="Toy photos."),
     ],
     show: Annotated[
-        bool, typer.Option(help="Open the photo next to its matches.")
+        bool, typer.Option(help="Open each photo next to its matches.")
     ] = False,
 ) -> None:
-    """Find the toy in a photo among the test base cards."""
+    """Find the toy in each photo among the test base cards.
+
+    Several photos in one call share the loaded models, which take most of the time.
+    """
     settings = configure()
     layout = DataLayout(settings.data.dir)
-    result = _searcher(settings).search(photo)
+    searcher = _searcher(settings)
     cards = {card.nm_id: card for card in read_jsonl(layout.cards, Card)}
+    for photo in photos:
+        result = searcher.search(photo)
+        shown = _print_answer(photo, result, cards, layout)
+        if show:
+            previews = [
+                (layout.card_photos(cards[c.nm_id])[0], f"{c.nm_id}  {c.score:.2f}")
+                for c in shown
+            ]
+            name = f"{photo.parent.name}_{photo.stem}.jpg"
+            typer.launch(str(side_by_side(photo, previews, Path("outputs") / name)))
 
+
+def _print_answer(
+    photo: Path, result: SearchResult, cards: Mapping[int, Card], layout: DataLayout
+) -> tuple[Candidate, ...]:
+    """Print the verdict and the cards behind it; return the cards printed."""
+    console.rule(escape(photo.as_posix()))
     console.print(_VERDICTS[result.decision.verdict])
     shown = result.decision.candidates
     if not shown:
-        console.print("[dim]Ближайшая карточка, ниже порога сходства:[/]")
+        console.print("[dim]Ближайшая карточка, ниже порога:[/]")
         shown = tuple(result.ranking[:1])
-    table = Table("Артикул", "Название", "Сходство", "Ссылка", "Фото", show_lines=True)
-    previews = []
-    for candidate in shown:
+    for rank, candidate in enumerate(shown, 1):
         card = cards[candidate.nm_id]
-        card_photo = layout.card_photos(card)[0]
-        previews.append((card_photo, f"{card.nm_id}  {candidate.score:.2f}"))
-        table.add_row(
-            str(card.nm_id),
-            f"{card.brand} / {card.title}",
-            f"{candidate.score:.3f}",
-            card.url,
-            card_photo.as_posix(),
+        # soft_wrap leaves long links and paths whole, so they stay clickable.
+        console.print(f"{rank}. [bold]{escape(card.brand)} / {escape(card.title)}[/]")
+        console.print(f"   Артикул: {card.nm_id}   Оценка: {candidate.score:.3f}")
+        console.print(f"   Ссылка:  {card.url}", soft_wrap=True)
+        console.print(
+            f"   Фото:    {layout.card_photos(card)[0].as_posix()}", soft_wrap=True
         )
-    console.print(table)
-    if show:
-        out = side_by_side(photo, previews, Path("outputs") / f"{photo.stem}.jpg")
-        typer.launch(str(out))
+    return shown
 
 
 @app.command()

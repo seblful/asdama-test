@@ -107,13 +107,23 @@ def test_pipeline_runs_end_to_end(
 
     assert runner.invoke(app, ["split", "--base-size", "6"]).exit_code == 0
     assert runner.invoke(app, ["build-index"]).exit_code == 0
-    query = next(q for q in Split.load(layout.split).queries if q.in_base)
-    found = runner.invoke(app, ["search", str(layout.root / query.photo)])
+    queries = Split.load(layout.split).queries
+    known = next(layout.root / q.photo for q in queries if q.in_base)
+    known_card = next(q.nm_id for q in queries if q.in_base)
+    other = next(layout.root / q.photo for q in queries if not q.in_base)
+    answers = runner.invoke(app, ["search", str(known), str(other)])
     evaluated = runner.invoke(app, ["evaluate"])
+    monkeypatch.setenv("ASDAMA_TEST_MATCH__ACCEPT", "4")
+    rejected = runner.invoke(app, ["search", str(known)])
 
-    assert found.exit_code == 0, found.output
-    assert "Товар найден" in found.stdout
-    assert str(query.nm_id) in found.stdout
+    assert answers.exit_code == 0, answers.output
+    assert answers.stdout.count("Артикул:") >= 2  # one answer per photo
+    assert "Товар найден" in answers.stdout
+    assert f"Артикул: {known_card}" in answers.stdout
+    assert (
+        f"https://www.wildberries.ru/catalog/{known_card}/detail.aspx" in answers.stdout
+    )
+    assert "Товар не найден в тестовой базе" in rejected.stdout
     assert evaluated.exit_code == 0, evaluated.output
     assert json.loads((layout.root / "evaluation.json").read_text())["test (tuned)"]
     answers = (layout.root / "evaluation.csv").read_text(encoding="utf-8").splitlines()
