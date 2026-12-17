@@ -1,14 +1,48 @@
-"""Command line interface for asdama-test."""
+"""Command line interface: collect the data, sample the base, index it and search it."""
 
-from typing import Annotated
+import asyncio
+import io
+import json
+import sys
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import asdict
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated
 
 import typer
+from rich.console import Console
+from rich.table import Table
 
 from asdama_test import PROJECT_NAME, __version__
+from asdama_test.collect import collect as collect_dataset
+from asdama_test.dataset import Card, DataLayout, Review, read_jsonl
+from asdama_test.evaluate import Outcome, RankedQuery, Report, calibrate, report
+from asdama_test.index import CatalogIndex
+from asdama_test.index import build_index as build_catalog_index
 from asdama_test.logging import get_logger, setup_logging
+from asdama_test.matcher import Thresholds, Verdict
+from asdama_test.preview import side_by_side
+from asdama_test.search import Searcher
 from asdama_test.settings import Settings
+from asdama_test.split import Split, make_split
 
-app = typer.Typer(help=f"{PROJECT_NAME} CLI", no_args_is_help=True)
+if TYPE_CHECKING:
+    from asdama_test.vision import PhotoEncoder
+
+app = typer.Typer(
+    help=f"{PROJECT_NAME}: find an ASDAMA toy by its photo", no_args_is_help=True
+)
+console = Console()
+log = get_logger(__name__)
+
+_VERDICTS = {
+    Verdict.FOUND: "[bold green]Товар найден[/]",
+    Verdict.AMBIGUOUS: (
+        "[bold yellow]Точный товар не определён: подходят несколько карточек[/]"
+    ),
+    Verdict.NOT_FOUND: "[bold red]Товар не найден в тестовой базе[/]",
+}
 
 
 def configure() -> Settings:
@@ -20,6 +54,9 @@ def configure() -> Settings:
     """
     settings = Settings()
     setup_logging(settings.logging)
+    # Titles are Cyrillic, and a redirected stdout on Windows defaults to cp1252.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     return settings
 
 
@@ -49,6 +86,179 @@ def main(
 def show_settings() -> None:
     """Print the settings the application would run with, as JSON."""
     settings = configure()
-    get_logger(__name__).debug("showing settings")
+    log.debug("showing settings")
     # Secret fields must be SecretStr: it dumps masked, where a plain str would leak.
     typer.echo(settings.model_dump_json(indent=2))
+
+
+@app.command()
+def collect() -> None:
+    """Download cards, photos, reviews and review photos of the exported listing."""
+    settings = configure()
+    layout = DataLayout(settings.data.dir)
+    stats = asyncio.run(collect_dataset(layout, concurrency=settings.data.concurrency))
+    console.print(stats)
+
+
+@app.command()
+def split(
+    base_size: Annotated[int, typer.Option(help="Cards in the test base.")] = 150,
+    seed: Annotated[int, typer.Option(help="Seed of the random sample.")] = 0,
+) -> None:
+    """Sample the test base and label the query photos."""
+    settings = configure()
+    layout = DataLayout(settings.data.dir)
+    cards = read_jsonl(layout.cards, Card)
+    reviews = read_jsonl(layout.reviews, Review)
+    sampled = make_split(cards, reviews, layout, base_size=base_size, seed=seed)
+    sampled.save(layout.split)
+
+    base = [card for card in cards if card.nm_id in set(sampled.base)]
+    console.print(
+        f"База: {len(base)} карточек из {len(cards)}, "
+        f"{len({card.imt_id for card in base})} товарных групп из "
+        f"{len({card.imt_id for card in cards})}"
+    )
+    console.print(dict(Counter(card.subject for card in base).most_common()))
+    table = Table("Часть", "Фото: в базе", "Фото: не в базе", "из них соседи по группе")
+    for part in ("calibration", "test"):
+        queries = sampled.part(part)
+        table.add_row(
+            part,
+            str(sum(q.in_base for q in queries)),
+            str(sum(not q.in_base for q in queries)),
+            str(sum(q.sibling_in_base for q in queries)),
+        )
+    console.print(table)
+
+
+@app.command("build-index")
+def build_index() -> None:
+    """Embed every gallery photo of the test base."""
+    settings = configure()
+    layout = DataLayout(settings.data.dir)
+    base = set(Split.load(layout.split).base)
+    cards = [card for card in read_jsonl(layout.cards, Card) if card.nm_id in base]
+    index = build_catalog_index(cards, layout, _encoder(settings))
+    index.save(layout.index_dir)
+    console.print(
+        f"Индекс: {len(index.nm_ids)} карточек, {len(index.vectors)} векторов"
+    )
+
+
+@app.command()
+def search(
+    photo: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="Toy photo.")
+    ],
+    show: Annotated[
+        bool, typer.Option(help="Open the photo next to its matches.")
+    ] = False,
+) -> None:
+    """Find the toy in a photo among the test base cards."""
+    settings = configure()
+    layout = DataLayout(settings.data.dir)
+    result = _searcher(settings).search(photo)
+    cards = {card.nm_id: card for card in read_jsonl(layout.cards, Card)}
+
+    console.print(_VERDICTS[result.decision.verdict])
+    shown = result.decision.candidates
+    if not shown:
+        console.print("[dim]Ближайшая карточка, ниже порога сходства:[/]")
+        shown = tuple(result.ranking[:1])
+    table = Table("Артикул", "Название", "Сходство", "Ссылка", "Фото", show_lines=True)
+    previews = []
+    for candidate in shown:
+        card = cards[candidate.nm_id]
+        card_photo = layout.card_photos(card)[0]
+        previews.append((card_photo, f"{card.nm_id}  {candidate.score:.2f}"))
+        table.add_row(
+            str(card.nm_id),
+            f"{card.brand} / {card.title}",
+            f"{candidate.score:.3f}",
+            card.url,
+            card_photo.as_posix(),
+        )
+    console.print(table)
+    if show:
+        out = side_by_side(photo, previews, Path("outputs") / f"{photo.stem}.jpg")
+        typer.launch(str(out))
+
+
+@app.command()
+def evaluate() -> None:
+    """Calibrate the thresholds on calibration photos and report on test photos."""
+    settings = configure()
+    layout = DataLayout(settings.data.dir)
+    sampled = Split.load(layout.split)
+    searcher = _searcher(settings)
+    ranked = {
+        part: [
+            RankedQuery(query, tuple(searcher.rank(layout.root / query.photo)))
+            for query in sampled.part(part)
+        ]
+        for part in ("calibration", "test")
+    }
+    tuned = calibrate(ranked["calibration"])
+    reports = {
+        "calibration (tuned)": report(ranked["calibration"], tuned),
+        "test (tuned)": report(ranked["test"], tuned),
+        "test (settings)": report(ranked["test"], _thresholds(settings)),
+    }
+    console.print(_report_table(reports))
+    console.print(
+        f"Подобранные пороги: ASDAMA_TEST_MATCH__ACCEPT={tuned.accept} "
+        f"ASDAMA_TEST_MATCH__MARGIN={tuned.margin}"
+    )
+    summary = {name: _report_json(r) for name, r in reports.items()}
+    (layout.root / "evaluation.json").write_text(json.dumps(summary, indent=2), "utf-8")
+
+
+def _thresholds(settings: Settings) -> Thresholds:
+    return Thresholds(settings.match.accept, settings.match.margin)
+
+
+def _encoder(settings: Settings) -> PhotoEncoder:
+    """Load the vision models; torch is imported here so other commands start fast."""
+    from asdama_test.vision import encoder_from_settings
+
+    return encoder_from_settings(settings.model)
+
+
+def _searcher(settings: Settings) -> Searcher:
+    index = CatalogIndex.load(DataLayout(settings.data.dir).index_dir)
+    return Searcher(_encoder(settings), index, _thresholds(settings))
+
+
+def _report_table(reports: Mapping[str, Report]) -> Table:
+    table = Table("", *reports, title="Оценка на фото из отзывов")
+    rows = {
+        "фото в базе / не в базе": lambda r: f"{r.in_base} / {r.not_in_base}",
+        "пороги accept / margin": lambda r: (
+            f"{r.thresholds.accept} / {r.thresholds.margin}"
+        ),
+        "top-1 поиска": lambda r: f"{r.top1:.0%}",
+        "top-3 поиска": lambda r: f"{r.top3:.0%}",
+        "в базе: найден точно": lambda r: f"{r.rate(Outcome.EXACT):.0%}",
+        "в базе: среди вариантов": lambda r: f"{r.rate(Outcome.AMBIGUOUS_HIT):.0%}",
+        "в базе: ошибка": lambda r: f"{r.rate(Outcome.WRONG):.0%}",
+        "в базе: не найден": lambda r: f"{r.rate(Outcome.MISSED):.0%}",
+        "не в базе: отклонён": lambda r: f"{r.rate(Outcome.REJECTED):.0%}",
+        "не в базе: ложное совпадение": lambda r: f"{r.rate(Outcome.FALSE_MATCH):.0%}",
+        "сбалансированная оценка": lambda r: f"{r.score:.3f}",
+    }
+    for name, cell in rows.items():
+        table.add_row(name, *(cell(r) for r in reports.values()))
+    return table
+
+
+def _report_json(r: Report) -> dict[str, object]:
+    return {
+        "thresholds": asdict(r.thresholds),
+        "in_base": r.in_base,
+        "not_in_base": r.not_in_base,
+        "top1": r.top1,
+        "top3": r.top3,
+        "outcomes": {outcome.value: r.outcomes[outcome] for outcome in Outcome},
+        "score": r.score,
+    }
