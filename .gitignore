@@ -53,14 +53,9 @@ credentials/
 .claude/settings.local.json
 CLAUDE.local.md
 
-# Dataset media, reviews and the built index: large, and rebuilt by `collect` and
-# `build-index`. The listing, card metadata and split are small and committed.
-data/raw/media/
-data/raw/reviews.jsonl
-data/index/
-data/ozon/export.json
-data/ozon/media/
-data/ozon/sheets/
+# The dataset, the built index and the evaluation results stay local: they are large or
+# rebuilt by the CLI, and none of them belongs in a public repository.
+data/
 outputs/
 
 # OS

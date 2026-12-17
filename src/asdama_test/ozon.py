@@ -72,11 +72,7 @@ class OzonReview(Record):
 
 @dataclass(frozen=True)
 class OzonLayout:
-    """Paths of the Ozon data, a folder of its own beside the Wildberries data.
-
-    The records are small and committed; the browser export and the photos are
-    gitignored.
-    """
+    """Paths of the Ozon data, a folder of its own beside the Wildberries data."""
 
     root: Path
 

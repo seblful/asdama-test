@@ -103,8 +103,8 @@ class Review(Record):
 class DataLayout:
     """Paths of everything under the data directory.
 
-    Metadata (listing, cards, split) and results are small and committed; media,
-    reviews and the index are large or rebuildable, so they are gitignored.
+    None of it is committed: `collect` rebuilds the dataset from the exported listing,
+    and the split, index and results are rebuilt from the dataset.
     """
 
     root: Path
