@@ -2,3 +2,6 @@
 # are generated and thousands of lines long. Comments get their own line: in this
 # syntax a trailing `# ...` is part of the pattern, not a comment.
 uv.lock
+bun.lock
+routeTree.gen.ts
+src/api/
