@@ -4,9 +4,12 @@ Only a fifth of the cards have buyer photos, so a uniform sample of the base wou
 leave few photos to test with. The base is stratified instead: half of the
 photographed cards go into it (their photos test finding), the other half stay out
 (their photos test rejecting), and the remaining slots go to random unphotographed
-cards, so the base still looks like the catalog. Reviews of variants that are no
-longer listed are left out: without their cards there is no telling whether one is
-the same toy as a base card under a new article number.
+cards, so the base still looks like the catalog.
+
+Reviews of variants that are no longer listed are never queried: without their cards
+there is no telling whether one is the same toy as a base card under a new article
+number. They make good reference photos instead, buyer photos of ASDAMA toys that the
+index uses to measure how readily each card matches a stranger.
 """
 
 import random
@@ -53,10 +56,12 @@ class Split(BaseModel):
     seed: int
     base: tuple[int, ...]
     queries: tuple[Query, ...]
+    reference: tuple[str, ...]
 
     def save(self, path: Path) -> None:
         """Write the split as JSON."""
-        path.write_text(self.model_dump_json(indent=1), encoding="utf-8")
+        text = self.model_dump_json(indent=1) + "\n"
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     @classmethod
     def load(cls, path: Path) -> Self:
@@ -95,6 +100,25 @@ def _photos_by_card(
     return picked
 
 
+def _reference_photos(
+    reviews: Sequence[Review],
+    cards: Collection[int],
+    layout: DataLayout,
+    rng: random.Random,
+    size: int,
+) -> list[Path]:
+    """Pick up to `size` photos of unlisted variants, at most two per variant."""
+    photos_by_variant: dict[int, list[Path]] = defaultdict(list)
+    for review in reviews:
+        if review.nm_id not in cards:
+            photos_by_variant[review.nm_id].extend(layout.review_photos(review))
+    picked: list[Path] = []
+    for _, photos in sorted(photos_by_variant.items()):
+        picked.extend(rng.sample(photos, min(2, len(photos))))
+    rng.shuffle(picked)
+    return picked[:size]
+
+
 def make_split(
     cards: Sequence[Card],
     reviews: Sequence[Review],
@@ -103,6 +127,7 @@ def make_split(
     base_size: int = 150,
     seed: int = 0,
     photos_per_card: int = 5,
+    reference_size: int = 400,
 ) -> Split:
     """Sample a test base of `base_size` cards and label every query photo.
 
@@ -113,6 +138,7 @@ def make_split(
         base_size: How many cards go into the test base.
         seed: Makes the sample reproducible.
         photos_per_card: Most query photos taken from one card.
+        reference_size: Most reference photos of unlisted variants.
     """
     rng = random.Random(seed)
     by_nm = {
@@ -145,4 +171,10 @@ def make_split(
         for nm_id in sorted(photos)
         for review, path in photos[nm_id]
     ]
-    return Split(seed=seed, base=tuple(sorted(base)), queries=tuple(queries))
+    reference = _reference_photos(reviews, by_nm.keys(), layout, rng, reference_size)
+    return Split(
+        seed=seed,
+        base=tuple(sorted(base)),
+        queries=tuple(queries),
+        reference=tuple(path.relative_to(layout.root).as_posix() for path in reference),
+    )

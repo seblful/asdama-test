@@ -16,7 +16,7 @@ def dataset(tmp_path: Path) -> tuple[list[Card], list[Review], DataLayout]:
     reviews = [
         make_review(f"r{nm}-{i}", nm, nm % 4) for nm in range(1, 11) for i in range(nm)
     ]
-    reviews.append(make_review("unlisted", 999, imt_id=1))
+    reviews += [make_review(f"unlisted-{i}", 999, imt_id=1) for i in range(3)]
     colors = dict(zip([*range(1, 41), 999], palette(41), strict=True))
     return cards, reviews, write_dataset(tmp_path, cards, reviews, colors)
 
@@ -65,6 +65,19 @@ def test_queries_are_capped_labelled_and_partitioned(
     assert max(sum(q.nm_id == nm for q in split.queries) for nm in per_card) == 3
     for part in ("calibration", "test"):
         assert {q.in_base for q in split.part(part)} == {True, False}
+
+
+def test_reference_photos_come_from_unlisted_variants_only(
+    dataset: tuple[list[Card], list[Review], DataLayout],
+) -> None:
+    """At most two reference photos per variant, none of them a query."""
+    cards, reviews, layout = dataset
+
+    split = make_split(cards, reviews, layout, base_size=20)
+
+    assert len(split.reference) == 2
+    assert all("unlisted" in photo for photo in split.reference)
+    assert not set(split.reference) & {q.photo for q in split.queries}
 
 
 def test_split_round_trips_through_disk(

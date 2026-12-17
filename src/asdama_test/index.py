@@ -1,4 +1,12 @@
-"""The search index: one vector per view of every catalog photo, grouped by card."""
+"""The search index: one vector per view of every catalog photo, grouped by card.
+
+Raw cosine similarity is a poor judge of whether a photo's toy is in the catalog: a
+cluttered buyer photo is far from every card, its own included, while some cards
+(a plain white figure, say) sit close to many photos. Scores are therefore corrected
+with CSLS (cross-domain similarity local scaling, Conneau et al., 2018): from twice
+the similarity, subtract how close the photo is to cards in general and how close
+the card is to buyer photos in general, both averaged over nearest neighbours.
+"""
 
 import json
 from collections.abc import Sequence
@@ -15,6 +23,7 @@ from asdama_test.matcher import Candidate
 if TYPE_CHECKING:
     from asdama_test.vision import PhotoEncoder
 
+NEIGHBOURS: Final = 10
 _VECTORS: Final = "vectors.npz"
 _META: Final = "index.json"
 
@@ -27,52 +36,87 @@ class CatalogIndex:
         nm_ids: The cards in the index.
         owners: For each vector, the position of its card in `nm_ids`.
         vectors: Unit-length rows, one per view of a catalog photo.
+        hubness: For each card, its mean similarity to its nearest reference
+            buyer photos: how readily it matches photos of other toys.
         embedder: The model that made the vectors; queries must use the same one.
     """
 
     nm_ids: tuple[int, ...]
     owners: np.ndarray
     vectors: np.ndarray
+    hubness: np.ndarray
     embedder: str
 
+    def similarities(self, queries: np.ndarray) -> np.ndarray:
+        """Return each card's best cosine similarity to any of the query's views."""
+        best_per_vector = (queries @ self.vectors.T).max(axis=0)
+        scores = np.full(len(self.nm_ids), -np.inf, dtype=np.float32)
+        np.maximum.at(scores, self.owners, best_per_vector)
+        return scores
+
     def rank(self, queries: np.ndarray, top_k: int = 10) -> list[Candidate]:
-        """Rank cards by their best cosine similarity to any of the query's views.
+        """Rank cards by their CSLS score against the query's views.
 
         Args:
             queries: Unit-length rows, the views of one photo.
             top_k: How many of the best cards to return.
         """
-        best_per_vector = (queries @ self.vectors.T).max(axis=0)
-        scores = np.full(len(self.nm_ids), -np.inf, dtype=np.float32)
-        np.maximum.at(scores, self.owners, best_per_vector)
+        similarities = self.similarities(queries)
+        density = _nearest_mean(similarities, axis=0)
+        scores = 2 * similarities - density - self.hubness
         order = np.argsort(-scores, kind="stable")[:top_k]
         return [Candidate(self.nm_ids[i], float(scores[i])) for i in order]
 
     def save(self, folder: Path) -> None:
         """Write the index to `folder`."""
         folder.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(folder / _VECTORS, owners=self.owners, vectors=self.vectors)
+        np.savez_compressed(
+            folder / _VECTORS,
+            owners=self.owners,
+            vectors=self.vectors,
+            hubness=self.hubness,
+        )
         meta = {"embedder": self.embedder, "nm_ids": list(self.nm_ids)}
-        (folder / _META).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        (folder / _META).write_text(
+            json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
 
     @classmethod
     def load(cls, folder: Path) -> Self:
         """Read an index written by `save`."""
         meta = json.loads((folder / _META).read_text(encoding="utf-8"))
         with np.load(folder / _VECTORS) as arrays:
-            owners, vectors = arrays["owners"], arrays["vectors"]
-        return cls(tuple(meta["nm_ids"]), owners, vectors, meta["embedder"])
+            owners, vectors, hubness = (
+                arrays["owners"],
+                arrays["vectors"],
+                arrays["hubness"],
+            )
+        return cls(tuple(meta["nm_ids"]), owners, vectors, hubness, meta["embedder"])
+
+
+def _nearest_mean(similarities: np.ndarray, axis: int) -> np.ndarray:
+    """Average the `NEIGHBOURS` highest similarities along `axis`."""
+    k = min(NEIGHBOURS, similarities.shape[axis])
+    return (
+        np.sort(similarities, axis=axis).take(range(-k, 0), axis=axis).mean(axis=axis)
+    )
 
 
 def build_index(
-    cards: Sequence[Card], layout: DataLayout, encoder: PhotoEncoder
+    cards: Sequence[Card],
+    layout: DataLayout,
+    encoder: PhotoEncoder,
+    reference: Sequence[Path] = (),
 ) -> CatalogIndex:
-    """Embed every gallery photo of `cards`.
+    """Embed every gallery photo of `cards` and measure each card's hubness.
 
     Args:
         cards: The cards to make searchable.
         layout: Where their photos are.
         encoder: How photos become vectors.
+        reference: Buyer photos of toys outside the index, never searched for; they
+            show how readily each card matches a stranger. Without them no card is
+            corrected.
     """
     photos: list[Path] = []
     photo_card: list[int] = []
@@ -81,10 +125,23 @@ def build_index(
         photos.extend(paths)
         photo_card.extend([position] * len(paths))
     encoded = encoder.encode(photos)
-    owners = np.asarray(photo_card, dtype=np.int64)[encoded.owners]
+    index = CatalogIndex(
+        nm_ids=tuple(card.nm_id for card in cards),
+        owners=np.asarray(photo_card, dtype=np.int64)[encoded.owners],
+        vectors=encoded.vectors,
+        hubness=np.zeros(len(cards), dtype=np.float32),
+        embedder=encoder.embedder.model_name,
+    )
+    if not reference:
+        return index
+    strangers = encoder.encode(reference)
+    matrix = np.stack(
+        [index.similarities(strangers.of(i)) for i in range(len(reference))]
+    )
     return CatalogIndex(
-        tuple(card.nm_id for card in cards),
-        owners,
-        encoded.vectors,
-        encoder.embedder.model_name,
+        index.nm_ids,
+        index.owners,
+        index.vectors,
+        _nearest_mean(matrix, axis=0).astype(np.float32),
+        index.embedder,
     )

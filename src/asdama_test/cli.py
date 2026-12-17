@@ -137,9 +137,12 @@ def build_index() -> None:
     """Embed every gallery photo of the test base."""
     settings = configure()
     layout = DataLayout(settings.data.dir)
-    base = set(Split.load(layout.split).base)
-    cards = [card for card in read_jsonl(layout.cards, Card) if card.nm_id in base]
-    index = build_catalog_index(cards, layout, _encoder(settings))
+    sampled = Split.load(layout.split)
+    cards = [
+        card for card in read_jsonl(layout.cards, Card) if card.nm_id in sampled.base
+    ]
+    reference = [layout.root / photo for photo in sampled.reference]
+    index = build_catalog_index(cards, layout, _encoder(settings), reference)
     index.save(layout.index_dir)
     console.print(
         f"Индекс: {len(index.nm_ids)} карточек, {len(index.vectors)} векторов"
@@ -211,7 +214,9 @@ def evaluate() -> None:
         f"ASDAMA_TEST_MATCH__MARGIN={tuned.margin}"
     )
     summary = {name: _report_json(r) for name, r in reports.items()}
-    (layout.root / "evaluation.json").write_text(json.dumps(summary, indent=2), "utf-8")
+    (layout.root / "evaluation.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
 
 
 def _thresholds(settings: Settings) -> Thresholds:
