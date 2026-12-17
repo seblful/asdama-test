@@ -1,0 +1,46 @@
+"""What the API serves, loaded once when it starts."""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from asdama_test.catalog.service import Catalog
+from asdama_test.dataset import Card, DataLayout, read_jsonl
+from asdama_test.index import CatalogIndex
+from asdama_test.matcher import Thresholds
+from asdama_test.photo_search.service import PhotoFinder
+from asdama_test.search import Searcher
+from asdama_test.settings import Settings
+from asdama_test.split import Split
+from asdama_test.testset.service import HeldOutPhotos
+
+if TYPE_CHECKING:
+    from asdama_test.vision import PhotoEncoder
+
+
+@dataclass(frozen=True)
+class AppContext:
+    """The services the routes call, sharing one dataset and one set of models."""
+
+    catalog: Catalog
+    finder: PhotoFinder
+    testset: HeldOutPhotos
+
+
+def load_context(settings: Settings, encoder: PhotoEncoder) -> AppContext:
+    """Load the test base, its index and the evaluation results.
+
+    Args:
+        settings: Where the data is and which thresholds decide.
+        encoder: The models that embed a photo, the same that built the index.
+    """
+    layout = DataLayout(settings.data.dir)
+    split = Split.load(layout.split)
+    cards = {card.nm_id: card for card in read_jsonl(layout.cards, Card)}
+    catalog = Catalog(layout, cards, split.base)
+    finder = PhotoFinder(
+        Searcher(encoder, CatalogIndex.load(layout.index_dir)),
+        Thresholds(settings.match.accept, settings.match.margin),
+        catalog,
+    )
+    testset = HeldOutPhotos.load(layout, split.part("test"), catalog, finder)
+    return AppContext(catalog, finder, testset)

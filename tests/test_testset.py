@@ -1,0 +1,103 @@
+"""Tests for the routes of the held-out review photos."""
+
+import csv
+import json
+
+from asdama_test.dataset import DataLayout
+from asdama_test.split import Split
+from tests.served import serve
+
+
+def test_held_out_photos_carry_their_label_and_outcome(evaluated: DataLayout) -> None:
+    """Each test photo names the card the buyer received and how it was judged."""
+    queries = Split.load(evaluated.split).part("test")
+    with (evaluated.results / "evaluation.csv").open(encoding="utf-8") as rows:
+        outcomes = {row["photo"]: row["outcome"] for row in csv.DictReader(rows)}
+
+    with serve(evaluated.root) as client:
+        photos = client.get("/api/testset").json()
+
+    assert len(photos) == len(queries)
+    for photo, query in zip(photos, queries, strict=True):
+        assert photo["truth"]["nm_id"] == query.nm_id
+        assert photo["truth"]["in_base"] == query.in_base
+        assert photo["sibling_in_base"] == query.sibling_in_base
+        assert photo["outcome"] == outcomes[query.photo]
+    assert {photo["truth"]["in_base"] for photo in photos} == {True, False}
+
+
+def test_held_out_photo_image_is_the_review_photo(evaluated: DataLayout) -> None:
+    """A photo's `image_url` serves the buyer's photo itself."""
+    query = Split.load(evaluated.split).part("test")[0]
+
+    with serve(evaluated.root) as client:
+        photo = client.get("/api/testset").json()[0]
+        response = client.get(photo["image_url"])
+
+    assert response.status_code == 200
+    assert response.content == (evaluated.root / query.photo).read_bytes()
+
+
+def test_summary_is_the_evaluation_of_held_out_photos(evaluated: DataLayout) -> None:
+    """The totals are those `evaluate` saved for the test part."""
+    saved = (evaluated.results / "evaluation.json").read_text(encoding="utf-8")
+    report = json.loads(saved)["test (tuned)"]
+
+    with serve(evaluated.root) as client:
+        summary = client.get("/api/testset/summary").json()
+
+    assert summary["photos_in_base"] == report["in_base"]
+    assert summary["photos_not_in_base"] == report["not_in_base"]
+    assert summary["exact"] == report["outcomes"]["exact"]
+    assert summary["false_match"] == report["outcomes"]["false_match"]
+    assert (summary["top1"], summary["top3"]) == (report["top1"], report["top3"])
+    assert summary["accept"] == report["thresholds"]["accept"]
+
+
+def test_without_an_evaluation_there_is_no_summary(evaluated: DataLayout) -> None:
+    """Before `evaluate` runs, photos have no outcome and the totals are missing."""
+    for name in ("evaluation.json", "evaluation.csv"):
+        (evaluated.results / name).unlink()
+
+    with serve(evaluated.root) as client:
+        summary = client.get("/api/testset/summary")
+        photos = client.get("/api/testset").json()
+
+    assert summary.status_code == 404
+    assert {photo["outcome"] for photo in photos} == {None}
+
+
+def test_photo_of_a_base_card_is_judged_exact(evaluated: DataLayout) -> None:
+    """Searching a held-out photo finds the card the buyer received, and says so."""
+    with serve(evaluated.root) as client:
+        photo = next(
+            p for p in client.get("/api/testset").json() if p["truth"]["in_base"]
+        )
+        checked = client.post(f"/api/testset/{photo['id']}/search").json()
+
+    assert checked["photo"] == photo
+    assert checked["outcome"] == "exact"
+    assert checked["answer"]["verdict"] == "found"
+    assert checked["answer"]["matches"][0]["card"] == photo["truth"]
+
+
+def test_photo_outside_the_base_is_judged_rejected(evaluated: DataLayout) -> None:
+    """With nothing close enough, a photo of a card outside the base is rejected."""
+    with serve(evaluated.root, accept=4) as client:
+        photo = next(
+            p for p in client.get("/api/testset").json() if not p["truth"]["in_base"]
+        )
+        checked = client.post(f"/api/testset/{photo['id']}/search").json()
+
+    assert checked["outcome"] == "rejected"
+    assert checked["answer"]["verdict"] == "not_found"
+
+
+def test_unknown_photo_is_not_found(evaluated: DataLayout) -> None:
+    """An id that is not a held-out photo answers 404 to both routes."""
+    with serve(evaluated.root) as client:
+        image = client.get("/api/testset/nope-0/image")
+        search = client.post("/api/testset/nope-0/search")
+
+    assert (image.status_code, search.status_code) == (404, 404)
+    assert search.json() == {"detail": "no held-out photo nope-0"}

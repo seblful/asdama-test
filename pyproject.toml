@@ -92,8 +92,21 @@ exclude_also = [
 
 [tool.importlinter]
 root_package = "asdama_test"
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Modules do not import each other in a cycle"
 type = "acyclic_siblings"
 ancestors = ["asdama_test"]
+
+[[tool.importlinter.contracts]]
+name = "Services and schemas know nothing of HTTP"
+type = "forbidden"
+source_modules = ["asdama_test.*.service", "asdama_test.*.schemas"]
+forbidden_modules = [
+    "fastapi",
+    "starlette",
+    "asdama_test.app",
+    "asdama_test.cli",
+    "asdama_test.*.router",
+]
