@@ -1,0 +1,149 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "root": "..",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": ["**", "!src/routeTree.gen.ts", "!src/api"]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space"
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "suspicious": {
+        "noImportCycles": "error"
+      }
+    }
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double"
+    }
+  },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/ui/**", "!**/*.test.*"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/features/**", "features/**"],
+                    "message": "ui/ and lib/ are shared by features, so they must not depend on one."
+                  },
+                  {
+                    "group": ["**/routes/**", "routes/**"],
+                    "message": "Routes only arrange features; nothing imports a route."
+                  },
+                  {
+                    "group": ["**/testing/**", "testing/**"],
+                    "message": "Test helpers must not ship in the app bundle."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/lib/**", "!**/*.test.*"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/features/**", "features/**"],
+                    "message": "ui/ and lib/ are shared by features, so they must not depend on one."
+                  },
+                  {
+                    "group": ["**/ui/**", "ui/**"],
+                    "message": "lib/ holds non-component code; move what both need into lib/."
+                  },
+                  {
+                    "group": ["**/routes/**", "routes/**"],
+                    "message": "Routes only arrange features; nothing imports a route."
+                  },
+                  {
+                    "group": ["**/testing/**", "testing/**"],
+                    "message": "Test helpers must not ship in the app bundle."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/features/**", "!**/*.test.*"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/routes/**", "routes/**"],
+                    "message": "Routes only arrange features; nothing imports a route."
+                  },
+                  {
+                    "group": ["**/testing/**", "testing/**"],
+                    "message": "Test helpers must not ship in the app bundle."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/routes/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/testing/**", "testing/**"],
+                    "message": "Test helpers must not ship in the app bundle."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  }
+}

@@ -1,0 +1,758 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "asdama-test",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Read Health",
+        "description": "Return the service's health.",
+        "operationId": "read_health",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cards": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Cards",
+        "description": "Return the cards of the test base.",
+        "operationId": "list_cards",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CatalogCard"
+                  },
+                  "type": "array",
+                  "title": "Response List Cards"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cards/{nm_id}/photo": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Read Card Photo",
+        "description": "Return a card's first photo, for any collected card.",
+        "operationId": "read_card_photo",
+        "parameters": [
+          {
+            "name": "nm_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Nm Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/webp": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/search": {
+      "post": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Search Photo",
+        "description": "Find the toy in an uploaded photo among the cards of the test base.",
+        "operationId": "search_photo",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_search_photo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchAnswer"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The file is not an image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/testset": {
+      "get": {
+        "tags": [
+          "testset"
+        ],
+        "summary": "List Review Photos",
+        "description": "Return the held-out review photos, each with the card the buyer received.",
+        "operationId": "list_review_photos",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReviewPhoto"
+                  },
+                  "type": "array",
+                  "title": "Response List Review Photos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/testset/summary": {
+      "get": {
+        "tags": [
+          "testset"
+        ],
+        "summary": "Read Summary",
+        "description": "Return how the search did on the held-out photos.",
+        "operationId": "read_summary",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The evaluation never ran",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/testset/{photo_id}/image": {
+      "get": {
+        "tags": [
+          "testset"
+        ],
+        "summary": "Read Review Photo",
+        "description": "Return a held-out review photo.",
+        "operationId": "read_review_photo",
+        "parameters": [
+          {
+            "name": "photo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Photo Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/webp": {}
+            }
+          },
+          "404": {
+            "description": "No held-out photo has this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/testset/{photo_id}/search": {
+      "post": {
+        "tags": [
+          "testset"
+        ],
+        "summary": "Search Review Photo",
+        "description": "Search for the toy in a held-out photo and judge the answer.",
+        "operationId": "search_review_photo",
+        "parameters": [
+          {
+            "name": "photo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Photo Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckedAnswer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No held-out photo has this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Body_search_photo": {
+        "properties": {
+          "photo": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Photo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "photo"
+        ],
+        "title": "Body_search_photo"
+      },
+      "CatalogCard": {
+        "properties": {
+          "nm_id": {
+            "type": "integer",
+            "title": "Nm Id",
+            "description": "Article number on Wildberries"
+          },
+          "imt_id": {
+            "type": "integer",
+            "title": "Imt Id",
+            "description": "Product group; its cards share reviews"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Exact title from the card, never generated"
+          },
+          "brand": {
+            "type": "string",
+            "title": "Brand"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject",
+            "description": "Wildberries category"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Product page on Wildberries"
+          },
+          "photo_url": {
+            "type": "string",
+            "title": "Photo Url",
+            "description": "The card's first photo, served by this API"
+          },
+          "in_base": {
+            "type": "boolean",
+            "title": "In Base",
+            "description": "Whether the card is in the test base"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nm_id",
+          "imt_id",
+          "title",
+          "brand",
+          "subject",
+          "url",
+          "photo_url",
+          "in_base"
+        ],
+        "title": "CatalogCard",
+        "description": "A Wildberries card as the catalog shows it: photo, exact title, article, link."
+      },
+      "CheckedAnswer": {
+        "properties": {
+          "photo": {
+            "$ref": "#/components/schemas/ReviewPhoto"
+          },
+          "answer": {
+            "$ref": "#/components/schemas/SearchAnswer"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          }
+        },
+        "type": "object",
+        "required": [
+          "photo",
+          "answer",
+          "outcome"
+        ],
+        "title": "CheckedAnswer",
+        "description": "The answer to a held-out photo, judged against the card the buyer received."
+      },
+      "EvaluationSummary": {
+        "properties": {
+          "photos_in_base": {
+            "type": "integer",
+            "title": "Photos In Base"
+          },
+          "photos_not_in_base": {
+            "type": "integer",
+            "title": "Photos Not In Base"
+          },
+          "exact": {
+            "type": "integer",
+            "title": "Exact",
+            "description": "In base, and found exactly"
+          },
+          "ambiguous_hit": {
+            "type": "integer",
+            "title": "Ambiguous Hit",
+            "description": "In base, and among several cards shown"
+          },
+          "wrong": {
+            "type": "integer",
+            "title": "Wrong",
+            "description": "In base, but other cards were shown"
+          },
+          "missed": {
+            "type": "integer",
+            "title": "Missed",
+            "description": "In base, but reported as not found"
+          },
+          "rejected": {
+            "type": "integer",
+            "title": "Rejected",
+            "description": "Not in base, and reported as not found"
+          },
+          "false_match": {
+            "type": "integer",
+            "title": "False Match",
+            "description": "Not in base, but a card was shown"
+          },
+          "top1": {
+            "type": "number",
+            "title": "Top1",
+            "description": "Share of in-base photos whose card ranks first"
+          },
+          "top3": {
+            "type": "number",
+            "title": "Top3",
+            "description": "Share of in-base photos with their card in top 3"
+          },
+          "accept": {
+            "type": "number",
+            "title": "Accept"
+          },
+          "margin": {
+            "type": "number",
+            "title": "Margin"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "Mean of the found and the rejected rates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "photos_in_base",
+          "photos_not_in_base",
+          "exact",
+          "ambiguous_hit",
+          "wrong",
+          "missed",
+          "rejected",
+          "false_match",
+          "top1",
+          "top3",
+          "accept",
+          "margin",
+          "score"
+        ],
+        "title": "EvaluationSummary",
+        "description": "How the search did on the held-out photos, as the evaluation measured it."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Health": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "version"
+        ],
+        "title": "Health",
+        "description": "Whether the service is up, and which version is running."
+      },
+      "Match": {
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/CatalogCard"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "Similarity corrected with CSLS; higher is closer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card",
+          "score"
+        ],
+        "title": "Match",
+        "description": "A card the photo may show, and how closely."
+      },
+      "Outcome": {
+        "type": "string",
+        "enum": [
+          "exact",
+          "ambiguous_hit",
+          "wrong",
+          "missed",
+          "rejected",
+          "false_match"
+        ],
+        "title": "Outcome",
+        "description": "How one answer compares with the truth."
+      },
+      "Problem": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "Problem",
+        "description": "Why the request was refused."
+      },
+      "ReviewPhoto": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "image_url": {
+            "type": "string",
+            "title": "Image Url"
+          },
+          "truth": {
+            "$ref": "#/components/schemas/CatalogCard",
+            "description": "The card the buyer received"
+          },
+          "sibling_in_base": {
+            "type": "boolean",
+            "title": "Sibling In Base",
+            "description": "Whether a card of the same product group is in the test base"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the evaluation judged its answer; None before it ran"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "image_url",
+          "truth",
+          "sibling_in_base",
+          "outcome"
+        ],
+        "title": "ReviewPhoto",
+        "description": "A buyer's photo from a Wildberries review; never part of the test base."
+      },
+      "SearchAnswer": {
+        "properties": {
+          "verdict": {
+            "$ref": "#/components/schemas/Verdict"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/Match"
+            },
+            "type": "array",
+            "title": "Matches",
+            "description": "One card if found, up to three if ambiguous, none if not found"
+          },
+          "nearest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Match"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The closest card when none is close enough to be the answer"
+          },
+          "boxes": {
+            "items": {
+              "$ref": "#/components/schemas/ToyBox"
+            },
+            "type": "array",
+            "title": "Boxes",
+            "description": "The toys found, most confident first"
+          },
+          "accept": {
+            "type": "number",
+            "title": "Accept",
+            "description": "Lowest score counted as found"
+          },
+          "margin": {
+            "type": "number",
+            "title": "Margin",
+            "description": "Lead over the runner-up for an exact match"
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "title": "Elapsed Ms",
+            "description": "Time the search took, models already loaded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict",
+          "matches",
+          "nearest",
+          "boxes",
+          "accept",
+          "margin",
+          "elapsed_ms"
+        ],
+        "title": "SearchAnswer",
+        "description": "What a photo shows: one card, up to three look-alikes, or none."
+      },
+      "ToyBox": {
+        "properties": {
+          "left": {
+            "type": "number",
+            "title": "Left"
+          },
+          "top": {
+            "type": "number",
+            "title": "Top"
+          },
+          "width": {
+            "type": "number",
+            "title": "Width"
+          },
+          "height": {
+            "type": "number",
+            "title": "Height"
+          }
+        },
+        "type": "object",
+        "required": [
+          "left",
+          "top",
+          "width",
+          "height"
+        ],
+        "title": "ToyBox",
+        "description": "Where the detector found a toy, in fractions of the photo's width and height."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Verdict": {
+        "type": "string",
+        "enum": [
+          "found",
+          "ambiguous",
+          "not_found"
+        ],
+        "title": "Verdict",
+        "description": "What the search concluded about a photo."
+      }
+    }
+  }
+}
