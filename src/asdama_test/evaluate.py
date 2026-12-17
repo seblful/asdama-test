@@ -19,6 +19,8 @@ from asdama_test.split import Query
 # Showing the right card among several is half an answer: the buyer still has to pick.
 _AMBIGUOUS_CREDIT: Final = 0.5
 _MARGINS: Final = np.round(np.arange(0, 0.101, 0.005), 3)
+# About one photo's worth of balanced score on a calibration part of ~180 photos.
+_TOLERANCE: Final = 0.01
 
 
 class Outcome(StrEnum):
@@ -117,23 +119,22 @@ def report(ranked: Sequence[RankedQuery], thresholds: Thresholds) -> Report:
 
 
 def calibrate(ranked: Sequence[RankedQuery]) -> Thresholds:
-    """Return the thresholds with the best balanced score on `ranked`.
+    """Return the thresholds that answer the calibration photos best.
 
     Acceptance levels are tried halfway between the queries' best scores, which
     covers every distinct decision the data allows while keeping clear of the
-    photos on either side. Of equally good thresholds the middle one is taken, for
-    the same reason.
+    photos on either side. Thresholds within `_TOLERANCE` of the best score are
+    equally good at this sample size; of those the widest margin is taken, since
+    three cards that include the right one mislead less than one wrong card, and
+    then the middle acceptance level.
     """
     tops = np.unique([r.ranking[0].score for r in ranked if r.ranking])
-    accepts = (
-        np.round(np.convolve(tops, [0.5, 0.5], mode="valid"), 4)
-        if len(tops) > 1
-        else tops
-    )
-    scored = [
-        (report(ranked, t).score, t)
-        for t in (Thresholds(float(a), float(m)) for a in accepts for m in _MARGINS)
+    accepts = np.convolve(tops, [0.5, 0.5], mode="valid") if len(tops) > 1 else tops
+    grid = [Thresholds(round(float(a), 4), float(m)) for a in accepts for m in _MARGINS]
+    scores = [report(ranked, thresholds).score for thresholds in grid]
+    good = [
+        t for t, s in zip(grid, scores, strict=True) if s >= max(scores) - _TOLERANCE
     ]
-    best = max(score for score, _ in scored)
-    tied = [t for score, t in scored if score == best]
-    return tied[len(tied) // 2]
+    widest = max(t.margin for t in good)
+    candidates = [t for t in good if t.margin == widest]
+    return candidates[len(candidates) // 2]

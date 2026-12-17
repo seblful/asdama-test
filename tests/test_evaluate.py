@@ -78,3 +78,11 @@ def test_calibrate_separates_matches_from_strangers() -> None:
 
     assert 0.65 < thresholds.accept <= 0.81
     assert report(queries, thresholds).score == 1.0
+
+
+def test_calibrate_prefers_a_margin_when_it_costs_nothing() -> None:
+    """Of equally good thresholds, the one that admits ambiguity wins."""
+    queries = [ranked(nm, (0.9, 0.5), in_base=True) for nm in range(1, 6)]
+    queries += [ranked(nm, (0.4, 0.3), in_base=False) for nm in range(6, 11)]
+
+    assert calibrate(queries).margin == 0.1
