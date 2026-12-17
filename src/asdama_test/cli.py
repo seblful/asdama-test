@@ -1,6 +1,7 @@
 """Command line interface: collect the data, sample the base, index it and search it."""
 
 import asyncio
+import csv
 import io
 import json
 import sys
@@ -17,11 +18,18 @@ from rich.table import Table
 from asdama_test import PROJECT_NAME, __version__
 from asdama_test.collect import collect as collect_dataset
 from asdama_test.dataset import Card, DataLayout, Review, read_jsonl
-from asdama_test.evaluate import Outcome, RankedQuery, Report, calibrate, report
+from asdama_test.evaluate import (
+    Outcome,
+    RankedQuery,
+    Report,
+    calibrate,
+    judge,
+    report,
+)
 from asdama_test.index import CatalogIndex
 from asdama_test.index import build_index as build_catalog_index
 from asdama_test.logging import get_logger, setup_logging
-from asdama_test.matcher import Thresholds, Verdict
+from asdama_test.matcher import Thresholds, Verdict, decide
 from asdama_test.preview import side_by_side
 from asdama_test.search import Searcher
 from asdama_test.settings import Settings
@@ -217,6 +225,39 @@ def evaluate() -> None:
     (layout.root / "evaluation.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
+    _write_answers(layout.root / "evaluation.csv", ranked["test"], tuned)
+
+
+def _write_answers(
+    path: Path, ranked: list[RankedQuery], thresholds: Thresholds
+) -> None:
+    """Write every test photo with the answer it got, to check answers one by one."""
+    with path.open("w", encoding="utf-8", newline="") as out:
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(
+            [
+                "photo",
+                "nm_id",
+                "in_base",
+                "sibling_in_base",
+                "verdict",
+                "shown",
+                "outcome",
+            ]
+        )
+        for r in ranked:
+            decision = decide(r.ranking, thresholds)
+            writer.writerow(
+                [
+                    r.query.photo,
+                    r.query.nm_id,
+                    r.query.in_base,
+                    r.query.sibling_in_base,
+                    decision.verdict.value,
+                    " ".join(str(c.nm_id) for c in decision.candidates),
+                    judge(r.query, decision).value,
+                ]
+            )
 
 
 def _thresholds(settings: Settings) -> Thresholds:

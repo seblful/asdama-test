@@ -116,3 +116,6 @@ def test_pipeline_runs_end_to_end(
     assert str(query.nm_id) in found.stdout
     assert evaluated.exit_code == 0, evaluated.output
     assert json.loads((layout.root / "evaluation.json").read_text())["test (tuned)"]
+    answers = (layout.root / "evaluation.csv").read_text(encoding="utf-8").splitlines()
+    assert answers[0].startswith("photo,nm_id,in_base")
+    assert len(answers) == 1 + len(Split.load(layout.split).part("test"))
