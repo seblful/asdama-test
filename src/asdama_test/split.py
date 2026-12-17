@@ -1,0 +1,148 @@
+"""Sample the test base and the labelled query photos, reproducibly from a seed.
+
+Only a fifth of the cards have buyer photos, so a uniform sample of the base would
+leave few photos to test with. The base is stratified instead: half of the
+photographed cards go into it (their photos test finding), the other half stay out
+(their photos test rejecting), and the remaining slots go to random unphotographed
+cards, so the base still looks like the catalog. Reviews of variants that are no
+longer listed are left out: without their cards there is no telling whether one is
+the same toy as a base card under a new article number.
+"""
+
+import random
+from collections import defaultdict
+from collections.abc import Collection, Sequence
+from pathlib import Path
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict
+
+from asdama_test.dataset import Card, DataLayout, Review
+
+Part = Literal["calibration", "test"]
+
+
+class Query(BaseModel):
+    """A buyer's review photo, labelled with the card the buyer received.
+
+    Args:
+        photo: Path relative to the data directory.
+        review_id: The review the photo belongs to.
+        nm_id: The card the buyer received.
+        in_base: Whether that card is in the test base, so it should be found.
+        sibling_in_base: Whether a card of the same product group is in the base,
+            which makes rejecting a not-in-base photo harder.
+        part: Calibration photos tune the thresholds; test photos judge them.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    photo: str
+    review_id: str
+    nm_id: int
+    in_base: bool
+    sibling_in_base: bool
+    part: Part
+
+
+class Split(BaseModel):
+    """The test base and the queries, as sampled from one seed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    seed: int
+    base: tuple[int, ...]
+    queries: tuple[Query, ...]
+
+    def save(self, path: Path) -> None:
+        """Write the split as JSON."""
+        path.write_text(self.model_dump_json(indent=1), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path) -> Self:
+        """Read a split written by `save`."""
+        return cls.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def part(self, part: Part) -> list[Query]:
+        """Return the queries of one part."""
+        return [query for query in self.queries if query.part == part]
+
+
+def _photos_by_card(
+    reviews: Sequence[Review],
+    cards: Collection[int],
+    layout: DataLayout,
+    rng: random.Random,
+    per_card: int,
+) -> dict[int, list[tuple[Review, Path]]]:
+    """Pick up to `per_card` review photos of each card, spread across buyers.
+
+    Photos are taken round-robin over the card's reviews, so one enthusiastic
+    buyer's ten photos cannot crowd out everyone else's.
+    """
+    reviews_by_card: dict[int, list[Review]] = defaultdict(list)
+    for review in reviews:
+        if review.nm_id in cards and layout.review_photos(review):
+            reviews_by_card[review.nm_id].append(review)
+    picked: dict[int, list[tuple[Review, Path]]] = {}
+    for nm_id, card_reviews in sorted(reviews_by_card.items()):
+        rng.shuffle(card_reviews)
+        queues = [[(r, p) for p in layout.review_photos(r)] for r in card_reviews]
+        photos: list[tuple[Review, Path]] = []
+        while len(photos) < per_card and any(queues):
+            photos.extend(queue.pop(0) for queue in queues if queue)
+        picked[nm_id] = photos[:per_card]
+    return picked
+
+
+def make_split(
+    cards: Sequence[Card],
+    reviews: Sequence[Review],
+    layout: DataLayout,
+    *,
+    base_size: int = 150,
+    seed: int = 0,
+    photos_per_card: int = 5,
+) -> Split:
+    """Sample a test base of `base_size` cards and label every query photo.
+
+    Args:
+        cards: The whole catalog.
+        reviews: Every collected review.
+        layout: Where the photos are on disk.
+        base_size: How many cards go into the test base.
+        seed: Makes the sample reproducible.
+        photos_per_card: Most query photos taken from one card.
+    """
+    rng = random.Random(seed)
+    by_nm = {
+        c.nm_id: c
+        for c in sorted(cards, key=lambda c: c.nm_id)
+        if layout.card_photos(c)
+    }
+    photos = _photos_by_card(reviews, by_nm.keys(), layout, rng, photos_per_card)
+
+    photographed = sorted(photos)
+    rng.shuffle(photographed)
+    found_half = photographed[: min(len(photographed) // 2, base_size)]
+    rejected_half = photographed[len(found_half) :]
+    unphotographed = [nm for nm in by_nm if nm not in photos]
+    base = {*found_half, *rng.sample(unphotographed, base_size - len(found_half))}
+
+    # Each half splits again into calibration and test, so both parts hold photos
+    # that must be found and photos that must be rejected.
+    calibration = {*found_half[::2], *rejected_half[::2]}
+    groups_in_base = {by_nm[nm].imt_id for nm in base}
+    queries = [
+        Query(
+            photo=path.relative_to(layout.root).as_posix(),
+            review_id=review.review_id,
+            nm_id=nm_id,
+            in_base=nm_id in base,
+            sibling_in_base=nm_id not in base and by_nm[nm_id].imt_id in groups_in_base,
+            part="calibration" if nm_id in calibration else "test",
+        )
+        for nm_id in sorted(photos)
+        for review, path in photos[nm_id]
+    ]
+    return Split(seed=seed, base=tuple(sorted(base)), queries=tuple(queries))
