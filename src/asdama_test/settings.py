@@ -62,13 +62,13 @@ class MatchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     accept: float = Field(
-        default=0.5,
-        ge=-1,
-        le=1,
-        description="Lowest best-card similarity counted as found",
+        default=0.1564,
+        ge=-4,
+        le=4,
+        description="Lowest best-card score (CSLS-corrected) counted as found",
     )
     margin: float = Field(
-        default=0.05,
+        default=0.1,
         ge=0,
         le=2,
         description="Lead over the runner-up that makes a match exact",
