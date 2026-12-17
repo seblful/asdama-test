@@ -354,46 +354,42 @@ def _report_table(reports: Mapping[str, Report]) -> Table:
     return table
 
 
-_SPLIT_COLUMNS: dict[str, Callable[[Report], float]] = {
-    "top-1": lambda r: r.top1,
-    "top-3": lambda r: r.top3,
-    "найден точно": lambda r: r.rate(Outcome.EXACT),
-    "не найден": lambda r: r.rate(Outcome.MISSED),
-    "отклонён": lambda r: r.rate(Outcome.REJECTED),
-    "ложное совпадение": lambda r: r.rate(Outcome.FALSE_MATCH),
+_SPLIT_ROWS: dict[str, tuple[Callable[[SplitRun], float], str]] = {
+    "top-1 поиска": (lambda run: run.test.top1, ".0%"),
+    "top-3 поиска": (lambda run: run.test.top3, ".0%"),
+    "в базе: найден точно": (lambda run: run.test.rate(Outcome.EXACT), ".0%"),
+    "в базе: не найден": (lambda run: run.test.rate(Outcome.MISSED), ".0%"),
+    "не в базе: отклонён": (lambda run: run.test.rate(Outcome.REJECTED), ".0%"),
+    "не в базе: ложное совпадение": (
+        lambda run: run.test.rate(Outcome.FALSE_MATCH),
+        ".0%",
+    ),
+    "оценка: калибровка": (lambda run: run.calibration.score, ".3f"),
+    "оценка: тест": (lambda run: run.test.score, ".3f"),
 }
 
 
 def _runs_table(runs: Sequence[SplitRun]) -> Table:
-    """Tabulate each split's test results, then their mean and spread."""
+    """Tabulate each split's results, a column per seed, then their mean and spread.
+
+    Splits run as columns, as in `evaluate`, so the table fits a narrow terminal.
+    """
     table = Table(
-        "seed",
-        "пороги",
-        *_SPLIT_COLUMNS,
-        "оценка: калибровка",
-        "оценка: тест",
+        "",
+        *(f"seed {run.seed}" for run in runs),
+        "среднее ± разброс",
         title="Тестовые части случайных разбиений",
     )
-    for run in runs:
-        thresholds = run.test.thresholds
+    table.add_row("порог accept", *(str(r.test.thresholds.accept) for r in runs), "")
+    table.add_row("порог margin", *(str(r.test.thresholds.margin) for r in runs), "")
+    for name, (value, spec) in _SPLIT_ROWS.items():
+        values = [value(run) for run in runs]
+        mean, spread = statistics.mean(values), statistics.stdev(values)
         table.add_row(
-            str(run.seed),
-            f"{thresholds.accept} / {thresholds.margin}",
-            *(f"{column(run.test):.0%}" for column in _SPLIT_COLUMNS.values()),
-            f"{run.calibration.score:.3f}",
-            f"{run.test.score:.3f}",
+            name,
+            *(f"{v:{spec}}" for v in values),
+            f"{mean:{spec}} ± {spread:{spec}}",
         )
-
-    def spread(values: list[float], spec: str) -> str:
-        return f"{statistics.mean(values):{spec}} ± {statistics.stdev(values):{spec}}"
-
-    table.add_row(
-        "среднее ± разброс",
-        "",
-        *(spread([c(r.test) for r in runs], ".0%") for c in _SPLIT_COLUMNS.values()),
-        spread([r.calibration.score for r in runs], ".3f"),
-        spread([r.test.score for r in runs], ".3f"),
-    )
     return table
 
 
