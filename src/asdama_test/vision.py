@@ -151,7 +151,9 @@ class Cropper:
         return [image.crop(box) for box in self.boxes(image)]
 
 
-def _useful_boxes(boxes: list[list[float]], size: tuple[int, int]) -> Iterator[Box]:
+def _useful_boxes(
+    boxes: Sequence[Sequence[float]], size: tuple[int, int]
+) -> Iterator[Box]:
     """Yield boxes worth cropping, padded a little to keep the toy's outline.
 
     A box covering most of the photo adds nothing over the full view, and a tiny one
