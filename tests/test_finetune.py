@@ -1,7 +1,6 @@
 """Tests for fine-tuning the image tower on labelled Ozon buyer photos."""
 
 import json
-import random
 from pathlib import Path
 
 import numpy as np
@@ -17,10 +16,10 @@ from asdama_test.finetune import (
     TuneReport,
     contrastive_loss,
     finetune,
-    jittered,
     save_adapter,
     split_products,
     training_products,
+    views,
 )
 from asdama_test.labels import PhotoLabel
 from asdama_test.ozon import OzonLayout, OzonProduct
@@ -114,13 +113,16 @@ def test_split_holds_out_whole_toys() -> None:
     assert {t.key for t in train}.isdisjoint({t.key for t in held_out})
 
 
-def test_jittered_box_stays_inside_the_photo() -> None:
-    """A widened crop never leaves the photo."""
-    rng = random.Random(0)
-    for _ in range(100):
-        x0, y0, x1, y1 = jittered((0, 0, 40, 30), (40, 30), rng)
-        assert 0 <= x0 < x1 <= 40
-        assert 0 <= y0 < y1 <= 30
+def test_views_are_the_photo_its_toy_and_the_toy_mirrored() -> None:
+    """Training sees what the search embeds, plus the toy's other side."""
+    image = Image.new("RGB", (40, 30))
+    image.paste((255, 0, 0), (0, 0, 10, 30))
+
+    whole, toy, mirrored = views(image, [(0, 0, 20, 30)])
+
+    assert (whole.size, toy.size) == ((40, 30), (20, 30))
+    assert toy.getpixel((0, 0)) == mirrored.getpixel((19, 0)) == (255, 0, 0)
+    assert len(views(image, [])) == 2
 
 
 def test_contrastive_loss_rewards_matching_rows() -> None:

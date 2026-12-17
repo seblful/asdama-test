@@ -11,7 +11,7 @@ few hundred photos the frozen blocks keep what pretraining knows.
 import json
 import math
 import random
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -32,8 +32,6 @@ from asdama_test.vision import ToyDetector, resolve_device
 log = get_logger(__name__)
 
 _TEMPERATURE: Final = 0.05
-# A crop drawn a little wider or narrower each time, as a detector would draw it.
-_JITTER: Final = (0.95, 1.25)
 _EMBED_BATCH: Final = 16
 _LARGEST: Final = 1024
 
@@ -91,32 +89,16 @@ def split_products(
     return shuffled[cut:], shuffled[:cut]
 
 
-def jittered(box: Box, size: tuple[int, int], rng: random.Random) -> Box:
-    """Return the box scaled and shifted a little, kept inside the photo."""
-    x0, y0, x1, y1 = box
-    scale = rng.uniform(*_JITTER)
-    width, height = (x1 - x0) * scale, (y1 - y0) * scale
-    cx = (x0 + x1) / 2 + rng.uniform(-0.05, 0.05) * width
-    cy = (y0 + y1) / 2 + rng.uniform(-0.05, 0.05) * height
-    left, top = max(0, round(cx - width / 2)), max(0, round(cy - height / 2))
-    right = min(size[0], round(cx + width / 2))
-    bottom = min(size[1], round(cy + height / 2))
-    if right - left < 2 or bottom - top < 2:
-        return (0, 0, size[0], size[1])
-    return (left, top, right, bottom)
+def views(image: Image.Image, boxes: Sequence[Box]) -> list[Image.Image]:
+    """Return the views training sees: the whole photo, its surest toy, mirrored.
 
-
-def random_view(
-    image: Image.Image, boxes: Sequence[Box], rng: random.Random
-) -> Image.Image:
-    """Return the whole photo or its surest toy, at random, maybe mirrored.
-
-    The search embeds both views of a photo, so training shows the model both.
+    The search embeds the whole photo and its toys, so training shows the model
+    both; the mirrored toy stands in for the other side of it.
     """
-    view = image
-    if boxes and rng.random() < 0.5:
-        view = image.crop(jittered(boxes[0], image.size, rng))
-    return ImageOps.mirror(view) if rng.random() < 0.5 else view
+    if not boxes:
+        return [image, ImageOps.mirror(image)]
+    toy = image.crop(boxes[0])
+    return [image, toy, ImageOps.mirror(toy)]
 
 
 class TowerTuner(torch.nn.Module):
@@ -166,17 +148,30 @@ class TowerTuner(torch.nn.Module):
 
     def forward(self, pixels: torch.Tensor) -> torch.Tensor:
         """Return unit-length embeddings, as the search's `Embedder` makes them."""
-        layers = self.tower.encoder.layers
-        cuda = self.device_name.startswith("cuda")
-        with torch.autocast(self.device_name.split(":")[0], torch.float16, cuda):
-            with torch.no_grad():
-                hidden = self.tower.embeddings(pixels)
-                for layer in layers[: self.split]:
-                    hidden = _layer_output(layer(hidden, None))
-            for layer in layers[self.split :]:
+        return self.learn(self.trunk(pixels))
+
+    @torch.no_grad()
+    def trunk(self, pixels: torch.Tensor) -> torch.Tensor:
+        """Return the hidden states after the frozen blocks, which never change."""
+        with self._autocast():
+            hidden = self.tower.embeddings(pixels)
+            for layer in self.tower.encoder.layers[: self.split]:
+                hidden = _layer_output(layer(hidden, None))
+        return hidden
+
+    def learn(self, hidden: torch.Tensor) -> torch.Tensor:
+        """Run the learning blocks and the head on the frozen blocks' output."""
+        # The cache keeps half precision; autocast, where there is one, halves again.
+        hidden = hidden.float()
+        with self._autocast():
+            for layer in self.tower.encoder.layers[self.split :]:
                 hidden = self._learning_block(layer, hidden)
             pooled = self.tower.head(self.tower.post_layernorm(hidden))
         return torch.nn.functional.normalize(pooled.float(), dim=-1)
+
+    def _autocast(self) -> torch.autocast:
+        cuda = self.device_name.startswith("cuda")
+        return torch.autocast(self.device_name.split(":")[0], torch.float16, cuda)
 
     def _learning_block(
         self, layer: torch.nn.Module, hidden: torch.Tensor
@@ -271,49 +266,59 @@ def all_photos(products: Sequence[TrainingProduct]) -> list[Path]:
     return list(dict.fromkeys(p for t in products for p in (*t.buyer, *t.gallery)))
 
 
-class _Photos:
-    """Photos and their toy boxes, read once and kept for every epoch."""
+def frozen_views(
+    tuner: TowerTuner, paths: Sequence[Path], boxes: Mapping[Path, list[Box]]
+) -> dict[Path, torch.Tensor]:
+    """Run every view of every photo through the frozen blocks once.
 
-    def __init__(self, boxes: Mapping[Path, list[Box]]) -> None:
-        self._boxes = boxes
-        self._images: dict[Path, Image.Image] = {}
+    Training then runs only the blocks that learn, several times faster; the views
+    are fixed, so the whole photo, the toy and its mirror image are the augmentation.
+    """
+    cached = {}
+    for done, path in enumerate(paths, 1):
+        photo_views = views(open_photo(path), boxes.get(path, []))
+        cached[path] = tuner.trunk(tuner.pixels(photo_views)).half().cpu()
+        if done % 200 == 0 or done == len(paths):
+            log.info("views cached", done=done, total=len(paths))
+    return cached
 
-    def get(self, path: Path) -> tuple[Image.Image, list[Box]]:
-        if path not in self._images:
-            self._images[path] = open_photo(path)
-        return self._images[path], list(self._boxes.get(path, []))
+
+@torch.no_grad()
+def _embed_cached(tuner: TowerTuner, hidden: torch.Tensor) -> np.ndarray:
+    rows = [
+        tuner.learn(hidden[start : start + _EMBED_BATCH].to(tuner.device_name))
+        for start in range(0, len(hidden), _EMBED_BATCH)
+    ]
+    return torch.cat(rows).cpu().numpy()
 
 
 def validate(
     tuner: TowerTuner,
-    photos: Callable[[Path], tuple[Image.Image, list[Box]]],
+    cached: Mapping[Path, torch.Tensor],
     queries: Sequence[TrainingProduct],
     gallery: Sequence[TrainingProduct],
 ) -> float:
     """Return the share of held-out buyer photos whose toy ranks first.
 
-    Each photo counts its whole view and its surest toy, and a toy its gallery's
+    A photo counts its whole view and its surest toy, and a toy its gallery's
     best-matching view, as the search scores cards.
     """
     tuner.eval()
-
-    def views(path: Path) -> list[Image.Image]:
-        image, boxes = photos(path)
-        return [image, image.crop(boxes[0])] if boxes else [image]
-
-    owners, images = [], []
+    owners, hidden = [], []
     for index, toy in enumerate(gallery):
         for path in toy.gallery:
-            found = views(path)
-            images += found
-            owners += [index] * len(found)
-    vectors = tuner.embed(images)
+            searched = cached[path][:2]
+            hidden.append(searched)
+            owners += [index] * len(searched)
+    vectors = _embed_cached(tuner, torch.cat(hidden))
     owner = np.array(owners)
     position = {toy.key: index for index, toy in enumerate(gallery)}
     hits = total = 0
     for toy in queries:
         for path in toy.buyer:
-            similarity = (tuner.embed(views(path)) @ vectors.T).max(axis=0)
+            similarity = (_embed_cached(tuner, cached[path][:2]) @ vectors.T).max(
+                axis=0
+            )
             best = np.full(len(gallery), -np.inf)
             np.maximum.at(best, owner, similarity)
             hits += int(best.argmax() == position[toy.key])
@@ -341,8 +346,8 @@ def finetune(
     rng = random.Random(options.seed)
     torch.manual_seed(options.seed)
     train, held_out = split_products(products, options.holdout, options.seed)
-    photos = _Photos(boxes)
-    report = TuneReport(baseline=validate(tuner, photos.get, held_out, products))
+    cached = frozen_views(tuner, all_photos(products), boxes)
+    report = TuneReport(baseline=validate(tuner, cached, held_out, products))
     log.info("baseline validated", top1=round(report.baseline, 3), toys=len(train))
     blocks = [p for n, p in tuner.trainable().items() if ".head." not in f".{n}"]
     head = [p for n, p in tuner.trainable().items() if ".head." in f".{n}"]
@@ -361,6 +366,11 @@ def finetune(
             * (1 + math.cos(math.pi * min(1.0, step / total)))
         ),
     )
+
+    def sample(photos: Sequence[Path]) -> torch.Tensor:
+        photo_views = cached[rng.choice(photos)]
+        return photo_views[rng.randrange(len(photo_views))]
+
     best_state = {
         name: value.detach().clone() for name, value in tuner.trainable().items()
     }
@@ -369,18 +379,17 @@ def finetune(
         losses = []
         for _ in range(steps_per_epoch):
             toys = rng.sample(train, min(options.batch, len(train)))
-            buyer = [random_view(*photos.get(rng.choice(t.buyer)), rng) for t in toys]
-            gallery = [
-                random_view(*photos.get(rng.choice(t.gallery)), rng) for t in toys
-            ]
-            embedded = tuner(tuner.pixels(buyer + gallery))
+            hidden = torch.stack(
+                [sample(t.buyer) for t in toys] + [sample(t.gallery) for t in toys]
+            )
+            embedded = tuner.learn(hidden.to(tuner.device_name))
             loss = contrastive_loss(embedded[: len(toys)], embedded[len(toys) :])
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()
             schedule.step()
             losses.append(loss.item())
-        top1 = validate(tuner, photos.get, held_out, products)
+        top1 = validate(tuner, cached, held_out, products)
         improved = top1 > report.best
         loss = float(np.mean(losses))
         report.epochs.append({"epoch": epoch, "loss": loss, "top1": top1})
