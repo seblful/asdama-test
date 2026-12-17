@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from PIL import Image
+
+from asdama_test.images import Box
 from asdama_test.index import CatalogIndex
 from asdama_test.matcher import Candidate, Decision, Thresholds, decide
 
@@ -14,10 +17,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SearchResult:
-    """The decision, and the full ranking it was made from."""
+    """The decision, the full ranking it was made from and the toys found."""
 
     decision: Decision
     ranking: list[Candidate]
+    boxes: tuple[Box, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -36,16 +40,13 @@ class Searcher:
             )
             raise ValueError(msg)
 
-    def rank(self, photo: Path) -> list[Candidate]:
-        """Return the cards most similar to the photo, best first."""
-        return self.rank_all([photo])[0]
-
     def rank_all(self, photos: Sequence[Path]) -> list[list[Candidate]]:
         """Rank the cards for each photo; embedding photos together batches them."""
         encoded = self.encoder.encode(photos)
         return [self.index.rank(encoded.of(i)) for i in range(len(photos))]
 
-    def search(self, photo: Path, thresholds: Thresholds) -> SearchResult:
+    def search(self, photo: Image.Image, thresholds: Thresholds) -> SearchResult:
         """Return what the photo shows: one card, up to three, or none."""
-        ranking = self.rank(photo)
-        return SearchResult(decide(ranking, thresholds), ranking)
+        encoded = self.encoder.encode_image(photo)
+        ranking = self.index.rank(encoded.vectors)
+        return SearchResult(decide(ranking, thresholds), ranking, encoded.boxes)

@@ -30,6 +30,7 @@ from asdama_test.evaluate import (
     report,
 )
 from asdama_test.evaluate import cross_validate as cross_validate_splits
+from asdama_test.images import load_image
 from asdama_test.index import CatalogIndex
 from asdama_test.index import build_index as build_catalog_index
 from asdama_test.logging import get_logger, setup_logging
@@ -181,7 +182,7 @@ def search(
     thresholds = _thresholds(settings)
     cards = {card.nm_id: card for card in read_jsonl(layout.cards, Card)}
     for photo in photos:
-        result = searcher.search(photo, thresholds)
+        result = searcher.search(load_image(photo), thresholds)
         shown = _print_answer(photo, result, cards, layout)
         if show:
             previews = [

@@ -1,13 +1,17 @@
-"""Photo loading shared by the models and the previews; no torch needed."""
+"""Photo loading shared by the models, the previews and the API; no torch needed."""
 
 from pathlib import Path
+from typing import BinaryIO
 
 from PIL import Image, ImageOps
 
+Box = tuple[int, int, int, int]
+"""A region of a photo in pixels: left, top, right and bottom."""
 
-def load_image(path: Path) -> Image.Image:
-    """Open a photo upright, as RGB."""
-    with Image.open(path) as image:
+
+def load_image(source: Path | BinaryIO) -> Image.Image:
+    """Open a photo, from a path or an open binary file, upright and as RGB."""
+    with Image.open(source) as image:
         return ImageOps.exif_transpose(image).convert("RGB")
 
 

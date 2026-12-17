@@ -22,7 +22,7 @@ from transformers import (
 )
 from transformers.utils import logging as transformers_logging
 
-from asdama_test.images import load_image, pad_to_square
+from asdama_test.images import Box, load_image, pad_to_square
 from asdama_test.logging import get_logger
 from asdama_test.settings import ModelSettings
 
@@ -33,7 +33,6 @@ transformers_logging.set_verbosity_error()
 transformers_logging.disable_progress_bar()
 
 Views = Literal["full", "crops", "both"]
-Box = tuple[int, int, int, int]
 
 _BATCH: Final = 16
 _PROGRESS_EVERY: Final = 4 * _BATCH
@@ -62,10 +61,10 @@ class ImageEmbedder(Protocol):
 
 
 class ToyDetector(Protocol):
-    """Anything that cuts the toys out of a photo."""
+    """Anything that finds the toys in a photo."""
 
-    def crops(self, image: Image.Image) -> list[Image.Image]:
-        """Return the detected toys, most confident first."""
+    def boxes(self, image: Image.Image) -> list[Box]:
+        """Return the boxes of the detected toys, most confident first."""
         ...
 
 
@@ -149,10 +148,6 @@ class Cropper:
         raw = [detection["boxes"][i].tolist() for i in order]
         return list(_useful_boxes(raw, image.size))[: self._max_crops]
 
-    def crops(self, image: Image.Image) -> list[Image.Image]:
-        """Return the detected toys, most confident first."""
-        return [image.crop(box) for box in self.boxes(image)]
-
 
 def _useful_boxes(
     boxes: Sequence[Sequence[float]], size: tuple[int, int]
@@ -188,6 +183,14 @@ class EncodedPhotos:
         return self.vectors[self.owners == photo]
 
 
+@dataclass(frozen=True)
+class EncodedImage:
+    """The vectors of one photo's views, and where the toys in it were found."""
+
+    vectors: np.ndarray
+    boxes: tuple[Box, ...]
+
+
 class PhotoEncoder:
     """Embed photos as views: the whole photo, the detected toys, or both.
 
@@ -208,12 +211,23 @@ class PhotoEncoder:
         self._views = views
         self._cache: dict[Path, np.ndarray] = {}
 
-    def views(self, image: Image.Image) -> list[Image.Image]:
-        """Return the images that stand for one photo."""
-        crops = self._cropper.crops(image) if self._cropper else []
-        if self._views == "full" or not crops:
+    def boxes(self, image: Image.Image) -> list[Box]:
+        """Return where the toys are, most confident first; none if crops go unused."""
+        if self._cropper is None or self._views == "full":
+            return []
+        return self._cropper.boxes(image)
+
+    def views(self, image: Image.Image, boxes: Sequence[Box]) -> list[Image.Image]:
+        """Return the images that stand for one photo, given where its toys are."""
+        crops = [image.crop(box) for box in boxes]
+        if not crops:
             return [image]
         return crops if self._views == "crops" else [image, *crops]
+
+    def encode_image(self, image: Image.Image) -> EncodedImage:
+        """Find the toys in one photo and embed its views."""
+        boxes = self.boxes(image)
+        return EncodedImage(self.embedder.embed(self.views(image, boxes)), tuple(boxes))
 
     def encode(self, paths: Sequence[Path]) -> EncodedPhotos:
         """Embed every view of every photo, a batch of photos at a time.
@@ -223,7 +237,8 @@ class PhotoEncoder:
         new = list(dict.fromkeys(path for path in paths if path not in self._cache))
         for start in range(0, len(new), _BATCH):
             batch = new[start : start + _BATCH]
-            views = [self.views(load_image(path)) for path in batch]
+            images = [load_image(path) for path in batch]
+            views = [self.views(image, self.boxes(image)) for image in images]
             vectors = self.embedder.embed([image for group in views for image in group])
             bounds = np.cumsum([len(group) for group in views])[:-1]
             self._cache.update(zip(batch, np.split(vectors, bounds), strict=True))
