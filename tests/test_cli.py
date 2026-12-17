@@ -22,7 +22,9 @@ def test_settings_command_prints_the_defaults(
     result = runner.invoke(app, ["settings"])
 
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"logging": {"format": "text", "level": "INFO"}}
+    printed = json.loads(result.stdout)
+    assert printed.keys() == {"logging", "data", "model", "match"}
+    assert printed["logging"] == {"format": "text", "level": "INFO"}
     assert list(tmp_path.iterdir()) == []
 
 

@@ -49,6 +49,13 @@ credentials/
 .claude/settings.local.json
 CLAUDE.local.md
 
+# Dataset media, reviews and the built index: large, and rebuilt by `collect` and
+# `build-index`. The listing, card metadata and split are small and committed.
+data/raw/media/
+data/raw/reviews.jsonl
+data/index/
+outputs/
+
 # OS
 .DS_Store
 Thumbs.db

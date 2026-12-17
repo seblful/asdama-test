@@ -1,0 +1,106 @@
+"""Small stand-ins for the vision models and the dataset, shared by the tests."""
+
+import colorsys
+import json
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from asdama_test.dataset import Card, DataLayout, Review, write_jsonl
+
+
+class ColorEmbedder:
+    """Embed an image as its mean colour: photos of one toy share a colour."""
+
+    model_name = "fake/color"
+
+    def embed(self, images: Sequence[Image.Image]) -> np.ndarray:
+        """Return the unit-length mean RGB of each image."""
+        rows = np.array(
+            [np.asarray(i, dtype=np.float32).mean(axis=(0, 1)) for i in images]
+        )
+        rows += 1e-6  # a black image would otherwise divide by zero
+        return (rows / np.linalg.norm(rows, axis=1, keepdims=True)).reshape(-1, 3)
+
+
+class HalvesDetector:
+    """Detect two toys: the left and the right half of the photo."""
+
+    def crops(self, image: Image.Image) -> list[Image.Image]:
+        """Return both halves."""
+        w, h = image.size
+        return [image.crop((0, 0, w // 2, h)), image.crop((w // 2, 0, w, h))]
+
+
+def save_photo(path: Path, color: tuple[int, int, int]) -> Path:
+    """Write a small one-colour photo."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (40, 60), color).save(path, format="WEBP")
+    return path
+
+
+def make_card(
+    nm_id: int, imt_id: int = 1, title: str = "", photo_count: int = 1
+) -> Card:
+    """Build a card with plausible defaults."""
+    return Card(
+        nm_id=nm_id,
+        imt_id=imt_id,
+        title=title or f"toy {nm_id}",
+        brand="ASDAMA 3D",
+        subject="Фигурки и статуэтки",
+        vendor_code=f"V-{nm_id}",
+        color="белый",
+        photo_count=photo_count,
+        image_base=f"https://basket-01.wbbasket.ru/vol0/part0/{nm_id}",
+    )
+
+
+def make_review(review_id: str, nm_id: int, imt_id: int = 1, photos: int = 1) -> Review:
+    """Build a review with `photos` photo keys."""
+    return Review(
+        review_id=review_id,
+        imt_id=imt_id,
+        nm_id=nm_id,
+        rating=5,
+        text="",
+        pros="",
+        cons="",
+        created=datetime(2026, 12, 1, tzinfo=UTC),
+        photo_keys=tuple(f"1/{review_id}-{i}" for i in range(photos)),
+    )
+
+
+def palette(n: int) -> list[tuple[int, int, int]]:
+    """Return `n` colours of evenly spaced hues."""
+    colors = []
+    for i in range(n):
+        r, g, b = colorsys.hsv_to_rgb(i / n, 1, 1)
+        colors.append((int(255 * r), int(255 * g), int(255 * b)))
+    return colors
+
+
+def write_dataset(
+    root: Path,
+    cards: Sequence[Card],
+    reviews: Sequence[Review],
+    colors: dict[int, tuple[int, int, int]],
+) -> DataLayout:
+    """Write cards, reviews and one-colour photos (a card and its reviews share one)."""
+    layout = DataLayout(root)
+    for card in cards:
+        for i in range(1, card.photo_count + 1):
+            save_photo(layout.card_photo(card.nm_id, i), colors[card.nm_id])
+    for review in reviews:
+        for i in range(len(review.photo_keys)):
+            save_photo(layout.review_photo(review.review_id, i), colors[review.nm_id])
+    write_jsonl(layout.cards, cards)
+    write_jsonl(layout.reviews, reviews)
+    layout.listing.write_text(
+        json.dumps([{"nm_id": c.nm_id, "image_base": c.image_base} for c in cards]),
+        "utf-8",
+    )
+    return layout
