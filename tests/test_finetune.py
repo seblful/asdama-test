@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 import torch
 from PIL import Image
-from transformers import SiglipImageProcessor, SiglipVisionConfig, SiglipVisionModel
 
 from asdama_test.finetune import (
     TowerTuner,
@@ -21,24 +20,6 @@ from asdama_test.finetune import (
 from asdama_test.training_set import TrainingProduct
 from asdama_test.vision import Embedder
 from tests.fakes import palette
-
-
-@pytest.fixture(scope="module")
-def tiny_model(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Save a tiny random SigLIP image tower, so no test downloads a model."""
-    folder = tmp_path_factory.mktemp("tiny-siglip")
-    torch.manual_seed(0)
-    config = SiglipVisionConfig(
-        hidden_size=32,
-        intermediate_size=64,
-        num_hidden_layers=3,
-        num_attention_heads=4,
-        image_size=32,
-        patch_size=8,
-    )
-    SiglipVisionModel(config).save_pretrained(folder)
-    SiglipImageProcessor(size={"height": 32, "width": 32}).save_pretrained(folder)
-    return folder
 
 
 def photo(path: Path, color: tuple[int, int, int]) -> Path:
@@ -95,7 +76,7 @@ def test_adapter_changes_the_embedder_and_its_name(
     tuner = TowerTuner(str(tiny_model), 1, "cpu")
     state = {name: value + 0.5 for name, value in tuner.trainable().items()}
     out = tmp_path / "tiny-ozon.safetensors"
-    save_adapter(state, out, tuner, TuneReport(baseline=0.1), TuneOptions())
+    save_adapter(state, out, tuner, TuneReport(baseline={"top1": 0.1}), TuneOptions())
     images = [Image.new("RGB", (40, 30), (255, 0, 0))]
 
     tuned = Embedder(str(tiny_model), "cpu", out)
@@ -110,7 +91,9 @@ def test_adapter_of_another_model_is_refused(tiny_model: Path, tmp_path: Path) -
     """Weights trained from one model never load into another."""
     tuner = TowerTuner(str(tiny_model), 1, "cpu")
     out = tmp_path / "other.safetensors"
-    save_adapter(tuner.trainable(), out, tuner, TuneReport(baseline=0), TuneOptions())
+    save_adapter(
+        tuner.trainable(), out, tuner, TuneReport(baseline={"top1": 0.0}), TuneOptions()
+    )
     meta = json.loads(out.with_suffix(".json").read_text())
     meta["base"] = "google/another-model"
     out.with_suffix(".json").write_text(json.dumps(meta))
@@ -120,22 +103,24 @@ def test_adapter_of_another_model_is_refused(tiny_model: Path, tmp_path: Path) -
 
 
 def test_finetune_trains_validates_and_saves(tiny_model: Path, tmp_path: Path) -> None:
-    """A short run reports every epoch and writes the weights it chose."""
+    """A short run scores each marketplace every epoch and writes what it chose."""
     toys = []
     for key, color in enumerate(palette(6)):
         buyer = photo(tmp_path / f"buyer{key}.webp", color)
         gallery = photo(tmp_path / f"gallery{key}.webp", color)
-        toys.append(TrainingProduct(key, (buyer,), (gallery,)))
+        source = "wildberries" if key == 5 else "ozon"
+        toys.append(TrainingProduct(key, (buyer,), (gallery,), source))
     out = tmp_path / "models" / "tiny.safetensors"
     tuner = TowerTuner(str(tiny_model), 1, "cpu")
+    options = TuneOptions(epochs=2, batch=4, lr=1e-3)
 
-    options = TuneOptions(epochs=2, batch=4, lr=1e-3, holdout=0.34)
+    report = finetune(tuner, toys[:4], toys[4:], {}, options, out)
 
-    report = finetune(tuner, toys, {}, options, out)
-
+    assert set(report.baseline) == {"top1", "top1_ozon", "top1_wildberries"}
     assert [row["epoch"] for row in report.epochs] == [1, 2]
     assert all(np.isfinite(row["loss"]) for row in report.epochs)
     assert 0 <= report.best_epoch <= 2
     assert out.exists()
     meta = json.loads(out.with_suffix(".json").read_text())
     assert meta["best_epoch"] == report.best_epoch
+    assert meta["products"] == {"train_ozon": 4, "val_ozon": 1, "val_wildberries": 1}

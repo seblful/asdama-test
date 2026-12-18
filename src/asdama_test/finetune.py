@@ -1,16 +1,17 @@
-"""Fine-tune the image tower on Ozon buyer photos, so they land near their cards.
+"""Fine-tune the image tower on buyer photos, so they land near their cards.
 
-Ozon sells the same seller's toys, and only its photos train the model: the
-Wildberries review photos stay an honest test and the Wildberries cards stay the
-base. A buyer photo and a gallery photo of the product it shows make a positive pair,
-the other products of the batch the negatives (a symmetric InfoNCE loss). Only the
-last blocks of the tower and its pooling head learn: they fit a 6 GB GPU, and with a
-few hundred photos the frozen blocks keep what pretraining knows.
+The photos come from the training set (`training_set`): labelled Ozon photos and
+Wildberries photos of the toys the evaluation never uses, so the Wildberries test
+stays honest. A buyer photo and a gallery photo of the product it shows make a
+positive pair, the other products of the batch the negatives (a symmetric InfoNCE
+loss). Only the last blocks of the tower and its pooling head learn: they fit a 6 GB
+GPU, and with a few hundred photos the frozen blocks keep what pretraining knows.
 """
 
 import json
 import math
 import random
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +26,7 @@ from transformers import AutoImageProcessor, AutoModel
 
 from asdama_test.images import Box, load_image, pad_to_square
 from asdama_test.logging import get_logger
-from asdama_test.training_set import TrainingProduct, split_products
+from asdama_test.training_set import TrainingProduct
 from asdama_test.vision import ToyDetector, half_is_fast, resolve_device
 
 log = get_logger(__name__)
@@ -160,31 +161,35 @@ class TuneOptions:
 
     Args:
         epochs: Passes over the training buyer photos.
-        batch: Toys per step, each with one buyer and one gallery view.
+        batch: Products per step, each with one buyer and one gallery view.
         lr: Peak learning rate of the blocks; the head learns ten times faster.
-        holdout: Share of toys kept for validation.
-        seed: Seeds the split, the batches and the views.
+        seed: Seeds the batches and the views.
     """
 
     epochs: int = 8
     batch: int = 24
     lr: float = 1e-5
-    holdout: float = 0.15
     seed: int = 0
 
 
 @dataclass
 class TuneReport:
-    """Validation top-1 accuracy before training and after each epoch."""
+    """Validation top-1 accuracy before training and after each epoch.
 
-    baseline: float
+    Each score is `top1` over all held-out photos and `top1_<marketplace>` per
+    marketplace, as `validate` returns them; `products` counts the products of
+    each part and marketplace, as `train_ozon`.
+    """
+
+    baseline: dict[str, float]
     epochs: list[dict[str, float]] = field(default_factory=list)
     best_epoch: int = 0
+    products: dict[str, int] = field(default_factory=dict)
 
     @property
     def best(self) -> float:
         """Return the best validation accuracy, the baseline included."""
-        return max([self.baseline, *(e["top1"] for e in self.epochs)])
+        return max([self.baseline["top1"], *(e["top1"] for e in self.epochs)])
 
 
 def open_photo(path: Path) -> Image.Image:
@@ -240,11 +245,12 @@ def validate(
     cached: Mapping[Path, torch.Tensor],
     queries: Sequence[TrainingProduct],
     gallery: Sequence[TrainingProduct],
-) -> float:
-    """Return the share of held-out buyer photos whose toy ranks first.
+) -> dict[str, float]:
+    """Return the share of held-out buyer photos whose product ranks first.
 
-    A photo counts its whole view and its surest toy, and a toy its gallery's
-    best-matching view, as the search scores cards.
+    A photo counts its whole view and its surest toy, and a product its gallery's
+    best-matching view, as the search scores cards. The share is given over all
+    photos (`top1`) and per marketplace (`top1_ozon`, `top1_wildberries`).
     """
     tuner.eval()
     owners, blocks = [], []
@@ -254,8 +260,8 @@ def validate(
             owners += [index] * len(cached[path])
     vectors = np.concatenate(blocks)
     owner = np.array(owners)
-    position = {toy.key: index for index, toy in enumerate(gallery)}
-    hits = total = 0
+    position = {(toy.source, toy.key): index for index, toy in enumerate(gallery)}
+    hits: dict[str, list[bool]] = {}
     for toy in queries:
         for path in toy.buyer:
             similarity = (_embed_cached(tuner, cached[path][:2]) @ vectors.T).max(
@@ -263,14 +269,18 @@ def validate(
             )
             best = np.full(len(gallery), -np.inf)
             np.maximum.at(best, owner, similarity)
-            hits += int(best.argmax() == position[toy.key])
-            total += 1
-    return hits / total if total else 0.0
+            found = bool(best.argmax() == position[toy.source, toy.key])
+            hits.setdefault(toy.source, []).append(found)
+    every = [found for source in hits.values() for found in source]
+    scores = {"top1": float(np.mean(every)) if every else 0.0}
+    scores |= {f"top1_{name}": float(np.mean(found)) for name, found in hits.items()}
+    return scores
 
 
 def finetune(
     tuner: TowerTuner,
-    products: Sequence[TrainingProduct],
+    train: Sequence[TrainingProduct],
+    held_out: Sequence[TrainingProduct],
     boxes: Mapping[Path, list[Box]],
     options: TuneOptions,
     out: Path,
@@ -279,7 +289,9 @@ def finetune(
 
     Args:
         tuner: The tower to train, its learning blocks unfrozen.
-        products: The labelled Ozon toys.
+        train: The products that train.
+        held_out: The products that validate; their buyer photos are ranked against
+            the galleries of every product.
         boxes: The toys `detect_boxes` found in each photo; a photo without
             boxes trains on its whole view only.
         options: How long and how hard to train.
@@ -287,10 +299,16 @@ def finetune(
     """
     rng = random.Random(options.seed)
     torch.manual_seed(options.seed)
-    train, held_out = split_products(products, options.holdout, options.seed)
+    products = [*train, *held_out]
     cached = frozen_views(tuner, all_photos(products), boxes)
-    report = TuneReport(baseline=validate(tuner, cached, held_out, products))
-    log.info("baseline validated", top1=round(report.baseline, 3), toys=len(train))
+    report = TuneReport(
+        baseline=validate(tuner, cached, held_out, products),
+        products=dict(
+            Counter(f"train_{p.source}" for p in train)
+            + Counter(f"val_{p.source}" for p in held_out)
+        ),
+    )
+    log.info("baseline validated", **_rounded(report.baseline), products=len(train))
     blocks = [p for n, p in tuner.trainable().items() if ".head." not in f".{n}"]
     head = [p for n, p in tuner.trainable().items() if ".head." in f".{n}"]
     optimizer = torch.optim.AdamW(
@@ -331,11 +349,11 @@ def finetune(
             optimizer.step()
             schedule.step()
             losses.append(loss.item())
-        top1 = validate(tuner, cached, held_out, products)
-        improved = top1 > report.best
+        scores = validate(tuner, cached, held_out, products)
+        improved = scores["top1"] > report.best
         loss = float(np.mean(losses))
-        report.epochs.append({"epoch": epoch, "loss": loss, "top1": top1})
-        log.info("epoch trained", epoch=epoch, loss=round(loss, 3), top1=round(top1, 3))
+        report.epochs.append({"epoch": epoch, "loss": loss, **scores})
+        log.info("epoch trained", epoch=epoch, loss=round(loss, 3), **_rounded(scores))
         if improved:
             report.best_epoch = epoch
             best_state = {
@@ -344,6 +362,10 @@ def finetune(
             }
     save_adapter(best_state, out, tuner, report, options)
     return report
+
+
+def _rounded(scores: Mapping[str, float]) -> dict[str, float]:
+    return {name: round(value, 3) for name, value in scores.items()}
 
 
 def save_adapter(
@@ -362,7 +384,8 @@ def save_adapter(
         "base": tuner.model_name,
         "trainable_blocks": len(tuner.tower.encoder.layers) - tuner.split,
         "options": options.__dict__,
-        "baseline_top1": report.baseline,
+        "products": report.products,
+        "baseline": report.baseline,
         "epochs": report.epochs,
         "best_epoch": report.best_epoch,
     }

@@ -58,3 +58,28 @@ def evaluated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DataLayout:
         result = CliRunner().invoke(cli.app, args)
         assert result.exit_code == 0, result.output
     return layout
+
+
+@pytest.fixture(scope="session")
+def tiny_model(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Save a tiny random SigLIP image tower, so no test downloads a model."""
+    import torch
+    from transformers import (
+        SiglipImageProcessor,
+        SiglipVisionConfig,
+        SiglipVisionModel,
+    )
+
+    folder = tmp_path_factory.mktemp("tiny-siglip")
+    torch.manual_seed(0)
+    config = SiglipVisionConfig(
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=3,
+        num_attention_heads=4,
+        image_size=32,
+        patch_size=8,
+    )
+    SiglipVisionModel(config).save_pretrained(folder)
+    SiglipImageProcessor(size={"height": 32, "width": 32}).save_pretrained(folder)
+    return folder

@@ -316,10 +316,13 @@ def test_evaluate_with_a_checker_reports_the_search_alone_too(
     assert "ASDAMA_TEST_CHECK__ACCEPT=" in result.output
 
 
-def test_training_set_keeps_the_evaluation_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Only toys and photos the evaluation never uses train; Ozon validates too."""
+@pytest.fixture
+def training_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DataLayout:
+    """Write Ozon toys and a sampled Wildberries dataset with one toy to train on.
+
+    Card 20, a variant gone from the listing, is the toy the evaluation never uses:
+    it has a gallery photo and four labelled buyer photos.
+    """
     cards = [make_card(nm, imt_id=nm % 3) for nm in range(1, 13)]
     unlisted = make_card(20, imt_id=7, title="Тумка")
     reviews = [make_review(f"r{nm}", nm, nm % 3) for nm in range(1, 13)]
@@ -327,6 +330,7 @@ def test_training_set_keeps_the_evaluation_out(
     colors = dict(zip([*range(1, 13), 20], palette(13), strict=True))
     layout = write_dataset(tmp_path / "data", cards, reviews, colors)
     write_jsonl(layout.unlisted_cards, [unlisted])
+    save_photo(layout.card_photo(20, 1), colors[20])
     # Textured photos, so no two share a fingerprint as flat colours would.
     for i in range(4):
         noise = np.random.default_rng(100 + i).integers(0, 255, (40, 60, 3), np.uint8)
@@ -340,16 +344,45 @@ def test_training_set_keeps_the_evaluation_out(
     write_ozon(layout.root, toys=8)
     monkeypatch.setenv("ASDAMA_TEST_DATA__DIR", str(layout.root))
     assert runner.invoke(app, ["split", "--base-size", "6"]).exit_code == 0
+    return layout
 
+
+def test_training_set_keeps_the_evaluation_out(training_data: DataLayout) -> None:
+    """Only toys and photos the evaluation never uses train; Ozon validates too."""
     result = runner.invoke(app, ["training-set"])
 
     assert result.exit_code == 0, result.output
-    chosen = TrainingSet.load(layout.splits / "training.json")
+    chosen = TrainingSet.load(training_data.splits / "training.json")
     wildberries = [p for p in chosen.photos if p.source == "wildberries"]
-    reference = Split.load(layout.split).reference
+    reference = Split.load(training_data.split).reference
     # The evaluation keeps two photos of each unlisted variant for reference.
     assert [p.product for p in wildberries] == [20, 20]
     assert not {p.photo for p in wildberries} & set(reference)
     assert wildberries[0].toy not in chosen.evaluated_toys
     ozon = [p for p in chosen.photos if p.source == "ozon"]
     assert {p.part for p in ozon} == {"train", "val"}
+
+
+def test_finetune_trains_on_the_training_set(
+    training_data: DataLayout, tiny_model: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fine-tuning takes its products from the training set, Wildberries included."""
+    monkeypatch.setenv("ASDAMA_TEST_MODEL__EMBEDDER", str(tiny_model))
+    monkeypatch.setenv("ASDAMA_TEST_MODEL__DEVICE", "cpu")
+    monkeypatch.setenv("ASDAMA_TEST_MODEL__DETECTOR", "")
+    assert runner.invoke(app, ["training-set"]).exit_code == 0
+
+    result = runner.invoke(app, ["finetune", "--epochs", "1", "--blocks", "1"])
+
+    assert result.exit_code == 0, result.output
+    out = training_data.models / f"{tiny_model.name}-ozon-wb-b1.safetensors"
+    meta = json.loads(out.with_suffix(".json").read_text("utf-8"))
+    assert meta["products"] == {"train_ozon": 7, "train_wildberries": 1, "val_ozon": 1}
+
+
+def test_finetune_needs_the_training_set(training_data: DataLayout) -> None:
+    """Without a training set there is nothing safe to train on, so it stops."""
+    result = runner.invoke(app, ["finetune"])
+
+    assert result.exit_code == 1
+    assert "training-set" in result.output

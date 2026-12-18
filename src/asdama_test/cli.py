@@ -49,7 +49,7 @@ from asdama_test.settings import Settings
 from asdama_test.split import Split, make_split
 
 if TYPE_CHECKING:
-    from asdama_test.training_set import TrainingProduct
+    from asdama_test.training_set import Source
     from asdama_test.vision import PhotoEncoder
 
 app = typer.Typer(
@@ -165,44 +165,80 @@ def finetune(
     blocks: Annotated[
         int, typer.Option(min=1, help="Last blocks of the tower that learn.")
     ] = 4,
-    batch: Annotated[int, typer.Option(min=2, help="Toys per step.")] = 24,
+    batch: Annotated[int, typer.Option(min=2, help="Products per step.")] = 24,
     lr: Annotated[float, typer.Option(help="Peak learning rate of the blocks.")] = 1e-5,
-    holdout: Annotated[
-        float, typer.Option(min=0.05, max=0.5, help="Share of toys to validate on.")
-    ] = 0.15,
-    seed: Annotated[int, typer.Option(help="Seed of the split and batches.")] = 0,
+    seed: Annotated[int, typer.Option(help="Seed of the batches.")] = 0,
 ) -> None:
-    """Fine-tune the embedder on labelled Ozon buyer photos; Wildberries stays the test.
+    """Fine-tune the embedder on the training set, apart from the evaluation.
 
-    Saves the epoch that validates best on held-out Ozon toys under data/models.
+    Trains and validates on data/splits/training.json, which `training-set` makes,
+    and saves the epoch that validates best under data/models.
     """
-    from asdama_test.finetune import TowerTuner, TuneOptions
+    from asdama_test.finetune import TowerTuner, TuneOptions, all_photos
     from asdama_test.finetune import finetune as train
-    from asdama_test.training_set import training_products
+    from asdama_test.training_set import (
+        TrainingSet,
+        products_by_part,
+        training_products,
+    )
 
     settings = configure()
+    layout = DataLayout(settings.data.dir)
+    chosen_path = layout.splits / "training.json"
+    if not chosen_path.exists():
+        console.print(f"[red]Нет {chosen_path}: сначала asdama-test training-set[/]")
+        raise typer.Exit(1)
     ozon = OzonLayout(settings.data.dir)
     toys = training_products(
         ozon, read_jsonl(ozon.products, OzonProduct), read_labels(ozon.labels)
     )
-    layout = DataLayout(settings.data.dir)
+    cards = read_jsonl(layout.cards, Card) + read_jsonl(layout.unlisted_cards, Card)
+    galleries: dict[tuple[Source, int], tuple[Path, ...]] = {
+        ("ozon", toy.key): toy.gallery for toy in toys
+    }
+    galleries |= {
+        ("wildberries", card.nm_id): tuple(layout.card_photos(card)) for card in cards
+    }
+    products, held_out = products_by_part(
+        TrainingSet.load(chosen_path), layout.root, galleries
+    )
     detector = Path(settings.model.detector).stem or "none"
-    cache = layout.cache / f"ozon-boxes-{detector}.json"
-    boxes = _ozon_boxes(settings, ozon, toys, cache)
+    boxes = _photo_boxes(
+        settings,
+        layout.root,
+        all_photos([*products, *held_out]),
+        layout.cache / f"boxes-{detector}.json",
+    )
+    sample = Table("Часть", "Источник", "Товары", "Фото", title="Выборка")
+    for part, group in (("train", products), ("val", held_out)):
+        for source in ("ozon", "wildberries"):
+            chosen = [p for p in group if p.source == source]
+            photos = sum(len(p.buyer) for p in chosen)
+            sample.add_row(part, source, str(len(chosen)), str(photos))
+    console.print(sample)
     model = settings.model
-    out = layout.models / f"{model.embedder.split('/')[-1]}-ozon-b{blocks}.safetensors"
-    options = TuneOptions(epochs, batch, lr, holdout, seed)
+    # A Hugging Face id or a local folder; either way its last part names the model.
+    name = Path(model.embedder).name
+    out = layout.models / f"{name}-ozon-wb-b{blocks}.safetensors"
+    options = TuneOptions(epochs, batch, lr, seed)
     tuner = TowerTuner(model.embedder, blocks, model.device)
-    result = train(tuner, toys, boxes, options, out)
-    table = Table("эпоха", "loss", "top-1", title="Отложенные игрушки Ozon")
-    table.add_row("до обучения", "", f"{result.baseline:.0%}")
-    for row in result.epochs:
-        table.add_row(
-            str(int(row["epoch"])), f"{row['loss']:.3f}", f"{row['top1']:.0%}"
-        )
+    result = train(tuner, products, held_out, boxes, options, out)
+    table = Table(
+        "эпоха", "loss", "все", "Ozon", "Wildberries", title="Top-1 на отложенных"
+    )
+    for label, row in [("до обучения", result.baseline), *_epoch_rows(result.epochs)]:
+        loss = f"{row['loss']:.3f}" if "loss" in row else ""
+        shares = (row.get(key) for key in ("top1", "top1_ozon", "top1_wildberries"))
+        table.add_row(label, loss, *("—" if s is None else f"{s:.0%}" for s in shares))
     console.print(table)
     console.print(f"Лучшая эпоха: {result.best_epoch}")
     console.print(f"ASDAMA_TEST_MODEL__ADAPTER={out}")
+
+
+def _epoch_rows(
+    epochs: Sequence[dict[str, float]],
+) -> list[tuple[str, dict[str, float]]]:
+    return [(str(int(row["epoch"])), row) for row in epochs]
 
 
 @app.command("train-clarity")
@@ -247,40 +283,32 @@ def _rate(flags: np.ndarray) -> str:
     return f"{flags.mean():.0%}" if len(flags) else "—"
 
 
-def _ozon_boxes(
-    settings: Settings,
-    ozon: OzonLayout,
-    toys: Sequence[TrainingProduct],
-    cache: Path,
+def _photo_boxes(
+    settings: Settings, data: Path, paths: Sequence[Path], cache: Path
 ) -> dict[Path, list[Box]]:
-    """Return the toys found in the Ozon photos, detected once and then cached.
+    """Return the toys found in the photos, detected once and then cached.
 
     The detector leaves the GPU before training starts, which needs all of it.
     """
-    from asdama_test.finetune import all_photos, detect_boxes
+    from asdama_test.finetune import detect_boxes
     from asdama_test.vision import detector_from_settings
 
-    paths = all_photos(toys)
     known: dict[str, list[list[int]]] = (
         json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
     )
-    missing = [
-        path for path in paths if path.relative_to(ozon.data).as_posix() not in known
-    ]
+    missing = [path for path in paths if path.relative_to(data).as_posix() not in known]
     detector = detector_from_settings(settings.model) if missing else None
     if detector is not None:
         found = detect_boxes(missing, detector)
         known |= {
-            path.relative_to(ozon.data).as_posix(): [list(box) for box in boxes]
+            path.relative_to(data).as_posix(): [list(box) for box in boxes]
             for path, boxes in found.items()
         }
         del detector
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(known), encoding="utf-8")
     return {
-        path: [
-            _box(box) for box in known.get(path.relative_to(ozon.data).as_posix(), [])
-        ]
+        path: [_box(box) for box in known.get(path.relative_to(data).as_posix(), [])]
         for path in paths
     }
 

@@ -21,8 +21,11 @@ from pydantic import BaseModel, ConfigDict
 from asdama_test.dataset import Card, Review
 from asdama_test.images import same_photo
 from asdama_test.labels import PhotoLabel
+from asdama_test.logging import get_logger
 from asdama_test.ozon import OzonLayout, OzonProduct
 from asdama_test.split import Split
+
+log = get_logger(__name__)
 
 Source = Literal["ozon", "wildberries"]
 TrainingPart = Literal["train", "val"]
@@ -235,17 +238,20 @@ def hold_out_toys(sizes: Mapping[str, int], share: float, seed: int) -> set[str]
 
 @dataclass(frozen=True)
 class TrainingProduct:
-    """A toy with buyer photos that show it and gallery photos to match them to.
+    """A product with buyer photos that show it and gallery photos to match them to.
 
     Args:
-        key: Products of one title are one toy; the smallest SKU stands for them.
-        buyer: Buyer photos two labelers agreed show this toy.
+        key: On Ozon, products of one title are one toy and the smallest SKU stands
+            for them; on Wildberries, the card.
+        buyer: Buyer photos two labelers agreed show this product.
         gallery: The product's own gallery photos.
+        source: The marketplace it is sold on.
     """
 
     key: int
     buyer: tuple[Path, ...]
     gallery: tuple[Path, ...]
+    source: Source = "ozon"
 
 
 def training_products(
@@ -346,3 +352,42 @@ def make_training_set(
         evaluated_toys=tuple(sorted(evaluation_toys)),
         excluded=exclusions.model_copy(update={"shared": shared}),
     )
+
+
+def products_by_part(
+    chosen: TrainingSet,
+    data: Path,
+    galleries: Mapping[tuple[Source, int], Sequence[Path]],
+) -> tuple[list[TrainingProduct], list[TrainingProduct]]:
+    """Group the chosen buyer photos by product, with its gallery, into the two parts.
+
+    A product without gallery photos has nothing to match its buyer photos to, so it
+    is left out.
+
+    Args:
+        chosen: The training set, from `make_training_set`.
+        data: The data folder, which stored paths are relative to.
+        galleries: The gallery photos of each product, by marketplace and key.
+
+    Returns:
+        The products that train and those that validate.
+
+    Raises:
+        ValueError: A product has photos on both sides, so validation would leak.
+    """
+    grouped: dict[tuple[Source, int], list[TrainingPhoto]] = defaultdict(list)
+    for photo in chosen.photos:
+        grouped[photo.source, photo.product].append(photo)
+    parts: dict[TrainingPart, list[TrainingProduct]] = {"train": [], "val": []}
+    for (source, key), photos in sorted(grouped.items()):
+        sides = {photo.part for photo in photos}
+        if len(sides) > 1:
+            msg = f"{source} product {key} both trains and validates"
+            raise ValueError(msg)
+        gallery = tuple(galleries.get((source, key), ()))
+        if not gallery:
+            log.warning("product without gallery left out", source=source, product=key)
+            continue
+        buyer = tuple(sorted(data / photo.photo for photo in photos))
+        parts[sides.pop()].append(TrainingProduct(key, buyer, gallery, source))
+    return parts["train"], parts["val"]

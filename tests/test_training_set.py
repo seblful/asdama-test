@@ -4,6 +4,7 @@ import io
 import random
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from asdama_test.images import fingerprint, same_photo
@@ -12,11 +13,15 @@ from asdama_test.ozon import OzonLayout, OzonProduct
 from asdama_test.split import Query, Split
 from asdama_test.training_set import (
     PER_CARD,
+    Exclusions,
+    Source,
     TrainingPhoto,
     TrainingProduct,
+    TrainingSet,
     drop_reposts,
     hold_out_toys,
     make_training_set,
+    products_by_part,
     split_products,
     toy_groups,
     training_products,
@@ -245,3 +250,53 @@ def test_split_holds_out_whole_toys() -> None:
 
     assert len(held_out) == 5
     assert {t.key for t in train}.isdisjoint({t.key for t in held_out})
+
+
+def chosen_photos(*rows: tuple[str, str, int, str]) -> TrainingSet:
+    """Build a training set of (photo, marketplace, product, part) rows."""
+    photos = tuple(
+        TrainingPhoto.model_validate(
+            {"photo": photo, "source": source, "product": product, "part": part}
+            | {"toy": f"{source}:{product}"}
+        )
+        for photo, source, product, part in rows
+    )
+    nothing = dict.fromkeys(Exclusions.model_fields, 0)
+    return TrainingSet(
+        seed=0,
+        holdout=0.15,
+        photos=photos,
+        evaluated_toys=(),
+        excluded=Exclusions.model_validate(nothing),
+    )
+
+
+def test_photos_become_products_with_their_galleries(tmp_path: Path) -> None:
+    """Photos group by marketplace and product; one without a gallery is left out."""
+    chosen = chosen_photos(
+        ("o/1.webp", "ozon", 1, "train"),
+        ("o/2.webp", "ozon", 1, "train"),
+        ("w/1.webp", "wildberries", 1, "val"),
+        ("w/2.webp", "wildberries", 2, "train"),
+    )
+    galleries: dict[tuple[Source, int], list[Path]] = {
+        ("ozon", 1): [tmp_path / "ozon-card.webp"],
+        ("wildberries", 1): [tmp_path / "wb-card.webp"],
+    }
+
+    train, val = products_by_part(chosen, tmp_path, galleries)
+
+    assert [(p.source, p.key, len(p.buyer)) for p in train] == [("ozon", 1, 2)]
+    assert [(p.source, p.key) for p in val] == [("wildberries", 1)]
+    assert val[0].buyer == (tmp_path / "w/1.webp",)
+    assert val[0].gallery == (tmp_path / "wb-card.webp",)
+
+
+def test_a_product_on_both_sides_is_refused(tmp_path: Path) -> None:
+    """A product that both trains and validates would leak, so it stops the run."""
+    chosen = chosen_photos(
+        ("w/1.webp", "wildberries", 1, "train"), ("w/2.webp", "wildberries", 1, "val")
+    )
+
+    with pytest.raises(ValueError, match="both trains and validates"):
+        products_by_part(chosen, tmp_path, {("wildberries", 1): [tmp_path / "c.webp"]})
