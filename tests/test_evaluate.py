@@ -143,6 +143,23 @@ def test_calibrate_tunes_the_checked_thresholds_on_top_of_the_search() -> None:
     assert report(queries, thresholds).score == 1.0
 
 
+def test_calibrate_prefers_a_checked_margin_when_it_costs_nothing() -> None:
+    """The margin tie-break looks at the checked thresholds, not the fixed ones."""
+    queries = [
+        replace(r, ranked=checked(r.ranked, [0.95, 0.01]))
+        for r in (ranked(nm, (0.5, 0.4), in_base=True) for nm in range(1, 6))
+    ]
+    queries += [
+        replace(r, ranked=checked(r.ranked, [0.2, 0.01]))
+        for r in (ranked(nm, (0.5, 0.4), in_base=False) for nm in range(6, 11))
+    ]
+
+    thresholds = calibrate(queries, base=Thresholds(0.45, 0.05))
+
+    assert thresholds.checked is not None
+    assert thresholds.checked.margin == 0.1
+
+
 def test_evaluation_with_a_checker_keeps_the_search_alone_too(tmp_path: Path) -> None:
     """The checked answers are evaluated, and the search's own beside them."""
     cards = [make_card(nm, imt_id=nm % 3) for nm in range(1, 13)]

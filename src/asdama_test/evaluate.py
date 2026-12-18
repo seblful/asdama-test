@@ -196,8 +196,8 @@ def calibrate(
     good = [
         t for t, s in zip(grid, scores, strict=True) if s >= max(scores) - _TOLERANCE
     ]
-    widest = max(t.margin for t in good)
-    candidates = [t for t in good if t.margin == widest]
+    widest = max(_own(t, base).margin for t in good)
+    candidates = [t for t in good if _own(t, base).margin == widest]
     return candidates[len(candidates) // 2]
 
 
@@ -206,6 +206,13 @@ def _tuned(accept: float, margin: float, base: Thresholds | None) -> Thresholds:
     if base is None:
         return Thresholds(accept, margin)
     return Thresholds(base.accept, base.margin, Thresholds(accept, margin))
+
+
+def _own(thresholds: Thresholds, base: Thresholds | None) -> Thresholds:
+    """Return the thresholds being tuned: the checked ones when `base` is fixed."""
+    if base is None or thresholds.checked is None:
+        return thresholds
+    return thresholds.checked
 
 
 @dataclass(frozen=True)
