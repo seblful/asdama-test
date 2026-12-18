@@ -330,6 +330,21 @@ class PhotoEncoder:
         )
 
 
+def existing_adapter(path: str) -> Path | None:
+    """Return the fine-tuned weights to load: None when unset or not on disk.
+
+    Without the weights the base model still works; an index built with them names
+    them, so the search then refuses it rather than mixing two models.
+    """
+    if not path:
+        return None
+    adapter = Path(path)
+    if not adapter.exists():
+        log.warning("adapter not found, using the base model", adapter=path)
+        return None
+    return adapter
+
+
 def encoder_from_settings(
     settings: ModelSettings, views: Views = "both"
 ) -> PhotoEncoder:
@@ -339,8 +354,9 @@ def encoder_from_settings(
         settings: Which embedder and detector to load, and on which device.
         views: Which views of a photo to embed.
     """
-    adapter = Path(settings.adapter) if settings.adapter else None
-    embedder = Embedder(settings.embedder, settings.device, adapter)
+    embedder = Embedder(
+        settings.embedder, settings.device, existing_adapter(settings.adapter)
+    )
     cropper = (
         Cropper(settings.detector, settings.detector_prompt, settings.device)
         if settings.detector

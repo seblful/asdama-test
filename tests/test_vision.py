@@ -8,7 +8,12 @@ import pytest
 import torch
 from PIL import Image
 
-from asdama_test.vision import PhotoEncoder, _useful_boxes, half_is_fast
+from asdama_test.vision import (
+    PhotoEncoder,
+    _useful_boxes,
+    existing_adapter,
+    half_is_fast,
+)
 from tests.fakes import ColorEmbedder, HalvesDetector, palette, save_photo
 
 
@@ -83,3 +88,13 @@ def test_half_precision_needs_tensor_cores(
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda _: name)
 
     assert half_is_fast("cuda") is fast
+
+
+def test_an_adapter_is_loaded_only_when_set_and_on_disk(tmp_path: Path) -> None:
+    """Missing weights fall back to the base model; the index guards the rest."""
+    weights = tmp_path / "tuned.safetensors"
+    weights.write_bytes(b"")
+
+    assert existing_adapter("") is None
+    assert existing_adapter(str(tmp_path / "missing.safetensors")) is None
+    assert existing_adapter(str(weights)) == weights
