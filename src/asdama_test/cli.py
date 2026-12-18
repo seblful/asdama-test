@@ -49,7 +49,7 @@ from asdama_test.settings import Settings
 from asdama_test.split import Split, make_split
 
 if TYPE_CHECKING:
-    from asdama_test.finetune import TrainingProduct
+    from asdama_test.training_set import TrainingProduct
     from asdama_test.vision import PhotoEncoder
 
 app = typer.Typer(
@@ -176,8 +176,9 @@ def finetune(
 
     Saves the epoch that validates best on held-out Ozon toys under data/models.
     """
-    from asdama_test.finetune import TowerTuner, TuneOptions, training_products
+    from asdama_test.finetune import TowerTuner, TuneOptions
     from asdama_test.finetune import finetune as train
+    from asdama_test.training_set import training_products
 
     settings = configure()
     ozon = OzonLayout(settings.data.dir)
@@ -333,11 +334,11 @@ def training_set(
     Ozon toys and the Wildberries toys the evaluation never touches, each wholly in
     training or in validation; saved to data/splits/training.json.
     """
-    from asdama_test.finetune import training_products
     from asdama_test.images import fingerprint
     from asdama_test.training_set import (
         evaluated_toys,
         make_training_set,
+        training_products,
         wildberries_photos,
     )
 

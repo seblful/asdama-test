@@ -6,20 +6,23 @@ from pathlib import Path
 
 from PIL import Image
 
-from asdama_test.finetune import TrainingProduct, split_products
 from asdama_test.images import fingerprint, same_photo
 from asdama_test.labels import PhotoLabel
+from asdama_test.ozon import OzonLayout, OzonProduct
 from asdama_test.split import Query, Split
 from asdama_test.training_set import (
     PER_CARD,
     TrainingPhoto,
+    TrainingProduct,
     drop_reposts,
     hold_out_toys,
     make_training_set,
+    split_products,
     toy_groups,
+    training_products,
     wildberries_photos,
 )
-from tests.fakes import make_card, make_review, palette
+from tests.fakes import make_card, make_review, palette, save_photo
 
 CARDS = [
     make_card(1, imt_id=10, title="дрим"),
@@ -30,11 +33,22 @@ CARDS = [
 ]
 
 
-def label(photo: str, verdict: str = "same") -> PhotoLabel:
-    """Label a photo as showing, or not, the card the buyer received."""
+def label(photo: str, verdict: str = "same", product: int = 0) -> PhotoLabel:
+    """Label a photo as showing, or not, the product the buyer received."""
     return PhotoLabel.model_validate(
-        {"photo": photo, "product": 0, "verdict": verdict, "packaged": False}
+        {"photo": photo, "product": product, "verdict": verdict, "packaged": False}
         | {"agreed": True}
+    )
+
+
+def product(sku: int, title: str, images: int = 1) -> OzonProduct:
+    """Build an Ozon toy with `images` gallery photos."""
+    return OzonProduct(
+        sku=sku,
+        title=title,
+        category=("Игрушки и игры",),
+        images=tuple(f"https://ir.ozone.ru/{sku}/{i}.jpg" for i in range(images)),
+        listed=True,
     )
 
 
@@ -196,3 +210,38 @@ def test_a_photo_posted_for_two_products_is_dropped() -> None:
 
     assert [p.photo for p in kept] == ["c", "e"]
     assert dropped == 3
+
+
+def test_products_of_one_title_are_one_toy(tmp_path: Path) -> None:
+    """Listings of one toy pool their photos; unusable photos and bare toys drop."""
+    layout = OzonLayout(tmp_path)
+    products = [
+        product(2, "Фигурка  Демогоргон"),
+        product(1, "фигурка демогоргон"),
+        product(3, "Граната"),
+        product(4, "Сехмет", images=0),
+    ]
+    for sku in (1, 2, 3):
+        save_photo(layout.product_photo(sku, 1), (200, 0, 0))
+    labels = {
+        "a.webp": label("a.webp", product=1),
+        "b.webp": label("b.webp", product=2),
+        "c.webp": label("c.webp", "unusable", product=3),
+        "d.webp": label("d.webp", product=4),
+    }
+
+    (toy,) = training_products(layout, products, labels)
+
+    assert toy.key == 1
+    assert toy.buyer == (tmp_path / "a.webp", tmp_path / "b.webp")
+    assert len(toy.gallery) == 2
+
+
+def test_split_holds_out_whole_toys() -> None:
+    """No toy is on both sides, and the held-out share is as asked."""
+    toys = [TrainingProduct(key, (), ()) for key in range(20)]
+
+    train, held_out = split_products(toys, 0.25, seed=3)
+
+    assert len(held_out) == 5
+    assert {t.key for t in train}.isdisjoint({t.key for t in held_out})

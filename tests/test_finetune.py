@@ -11,18 +11,14 @@ from transformers import SiglipImageProcessor, SiglipVisionConfig, SiglipVisionM
 
 from asdama_test.finetune import (
     TowerTuner,
-    TrainingProduct,
     TuneOptions,
     TuneReport,
     contrastive_loss,
     finetune,
     save_adapter,
-    split_products,
-    training_products,
     views,
 )
-from asdama_test.labels import PhotoLabel
-from asdama_test.ozon import OzonLayout, OzonProduct
+from asdama_test.training_set import TrainingProduct
 from asdama_test.vision import Embedder
 from tests.fakes import palette
 
@@ -52,65 +48,6 @@ def photo(path: Path, color: tuple[int, int, int]) -> Path:
     image.paste(color, (8, 8, 40, 40))
     image.save(path, format="WEBP")
     return path
-
-
-def product(sku: int, title: str, images: int = 1) -> OzonProduct:
-    """Build an Ozon toy with `images` gallery photos."""
-    return OzonProduct(
-        sku=sku,
-        title=title,
-        category=("Игрушки и игры",),
-        images=tuple(f"https://ir.ozone.ru/{sku}/{i}.jpg" for i in range(images)),
-        listed=True,
-    )
-
-
-def label(photo_path: str, sku: int, verdict: str = "same") -> PhotoLabel:
-    """Build a checked label of a buyer photo."""
-    return PhotoLabel.model_validate(
-        {
-            "photo": photo_path,
-            "product": sku,
-            "verdict": verdict,
-            "packaged": False,
-            "agreed": True,
-        }
-    )
-
-
-def test_products_of_one_title_are_one_toy(tmp_path: Path) -> None:
-    """Listings of one toy pool their photos; unusable photos and bare toys drop."""
-    layout = OzonLayout(tmp_path)
-    products = [
-        product(2, "Фигурка  Демогоргон"),
-        product(1, "фигурка демогоргон"),
-        product(3, "Граната"),
-        product(4, "Сехмет", images=0),
-    ]
-    for sku in (1, 2, 3):
-        photo(layout.product_photo(sku, 1), (200, 0, 0))
-    labels = {
-        "a.webp": label("a.webp", 1),
-        "b.webp": label("b.webp", 2),
-        "c.webp": label("c.webp", 3, "unusable"),
-        "d.webp": label("d.webp", 4),
-    }
-
-    (toy,) = training_products(layout, products, labels)
-
-    assert toy.key == 1
-    assert toy.buyer == (tmp_path / "a.webp", tmp_path / "b.webp")
-    assert len(toy.gallery) == 2
-
-
-def test_split_holds_out_whole_toys() -> None:
-    """No toy is on both sides, and the held-out share is as asked."""
-    toys = [TrainingProduct(key, (), ()) for key in range(20)]
-
-    train, held_out = split_products(toys, 0.25, seed=3)
-
-    assert len(held_out) == 5
-    assert {t.key for t in train}.isdisjoint({t.key for t in held_out})
 
 
 def test_views_are_the_photo_and_its_surest_toy() -> None:

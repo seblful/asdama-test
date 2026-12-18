@@ -12,15 +12,16 @@ fingerprint too. Whole toys, never single photos, are held out for validation.
 import random
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict
 
 from asdama_test.dataset import Card, Review
-from asdama_test.finetune import TrainingProduct, split_products
 from asdama_test.images import same_photo
 from asdama_test.labels import PhotoLabel
+from asdama_test.ozon import OzonLayout, OzonProduct
 from asdama_test.split import Split
 
 Source = Literal["ozon", "wildberries"]
@@ -230,6 +231,59 @@ def hold_out_toys(sizes: Mapping[str, int], share: float, seed: int) -> set[str]
     if not held and len(toys) > 1:
         held.add(min(toys, key=lambda name: sizes[name]))
     return held
+
+
+@dataclass(frozen=True)
+class TrainingProduct:
+    """A toy with buyer photos that show it and gallery photos to match them to.
+
+    Args:
+        key: Products of one title are one toy; the smallest SKU stands for them.
+        buyer: Buyer photos two labelers agreed show this toy.
+        gallery: The product's own gallery photos.
+    """
+
+    key: int
+    buyer: tuple[Path, ...]
+    gallery: tuple[Path, ...]
+
+
+def training_products(
+    layout: OzonLayout,
+    products: Sequence[OzonProduct],
+    labels: Mapping[str, PhotoLabel],
+) -> list[TrainingProduct]:
+    """Group the labelled buyer photos by toy, with each toy's gallery.
+
+    Products of the same title are one toy sold in several listings; kept apart they
+    would be each other's negatives.
+    """
+    by_sku = {product.sku: product for product in products}
+    titles: dict[str, list[OzonProduct]] = {}
+    for product in products:
+        titles.setdefault(" ".join(product.title.lower().split()), []).append(product)
+    buyer: dict[int, list[Path]] = {}
+    for label in labels.values():
+        if label.verdict == "same" and label.product in by_sku:
+            buyer.setdefault(label.product, []).append(layout.data / label.photo)
+    toys = []
+    for group in titles.values():
+        photos = [photo for product in group for photo in buyer.get(product.sku, [])]
+        gallery = [path for product in group for path in layout.product_photos(product)]
+        if photos and gallery:
+            key = min(product.sku for product in group)
+            toys.append(TrainingProduct(key, tuple(sorted(photos)), tuple(gallery)))
+    return sorted(toys, key=lambda toy: toy.key)
+
+
+def split_products(
+    products: Sequence[TrainingProduct], holdout: float, seed: int
+) -> tuple[list[TrainingProduct], list[TrainingProduct]]:
+    """Hold out whole toys, so validation sees toys training never did."""
+    shuffled = list(products)
+    random.Random(seed).shuffle(shuffled)
+    cut = max(1, round(len(shuffled) * holdout))
+    return shuffled[cut:], shuffled[:cut]
 
 
 def make_training_set(
