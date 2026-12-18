@@ -10,20 +10,25 @@ const STEPS = [
     tech: "SigLIP 2 so400m, дообученная на Ozon",
   },
   {
+    title: "Перепроверяет лучшие",
+    text: "Модель Gemini смотрит на фото рядом с тремя самыми похожими карточками и оценивает, насколько каждая — этот товар: замечает цвет, детали и позы, которыми различаются похожие игрушки.",
+    tech: "Gemini decision 2 через Pydantic AI",
+  },
+  {
     title: "Решает, что ответить",
-    text: "Одна карточка явно похожа больше других — это ответ. Несколько близки — показывает до трёх. Ни одна не похожа достаточно — говорит «не найден», а упаковку или размытый кадр отличает от товара не из базы.",
-    tech: "Поправка CSLS, два порога и проверка чёткости",
+    text: "Модель уверена в одной карточке — это ответ. Колеблется между несколькими — показывает до трёх. Не уверена ни в одной — говорит «не найден», а упаковку или размытый кадр отличает от товара не из базы.",
+    tech: "Пороги уверенности и проверка чёткости",
   },
 ] as const;
 
-/** The search in three plain steps, each naming the technique behind it. */
+/** The search in four plain steps, each naming the technique behind it. */
 export function MethodSteps() {
   return (
     <section aria-labelledby="method" className="space-y-4">
       <h2 id="method" className="text-xl font-semibold tracking-tight">
         Как это работает
       </h2>
-      <ol className="grid gap-4 md:grid-cols-3">
+      <ol className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {STEPS.map((step, index) => (
           <li
             key={step.title}

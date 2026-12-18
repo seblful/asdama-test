@@ -149,3 +149,30 @@ test("before the evaluation runs, says how to run it", async () => {
 
   expect(await screen.findByText(/Оценка ещё не запускалась/)).toBeDefined();
 });
+
+test("says that Gemini checks the best cards, and what the check is worth", async () => {
+  stubApi({
+    "GET /api/testset/summary": makeSummary({
+      checker: "google-decisions:gemini-decision-2:abc",
+      check_accept: 0.899,
+      check_margin: 0.1,
+      search_score: 0.823,
+      score: 0.889,
+    }),
+    "GET /api/testset": PHOTOS,
+  });
+
+  renderWithRouter(<EvaluationReport />);
+
+  const headline = within(
+    await screen.findByRole("region", { name: "Главное" }),
+  );
+  expect(
+    headline.getByText(
+      /С проверкой сбалансированная оценка — 0,889, без неё — 0,823/,
+    ),
+  ).toBeDefined();
+  const details = screen.getByText("Подробнее для специалистов").parentElement;
+  expect(details?.textContent).toContain("не меньше чем на 90%");
+  expect(details?.textContent).toContain("10 процентных пунктов");
+});

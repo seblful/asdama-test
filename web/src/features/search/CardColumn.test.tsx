@@ -86,3 +86,43 @@ test("before a search, it says what will appear", () => {
 
   expect(screen.getByText("Здесь появится карточка")).toBeDefined();
 });
+
+test("a card Gemini checked shows its confidence, not a similarity", () => {
+  const card = makeCard();
+  render(
+    <CardColumn
+      heading={HEADING}
+      side={{
+        kind: "cards",
+        matches: [{ card, score: 0.97, checked: true }],
+        accept: 0.42,
+        checkAccept: 0.899,
+      }}
+    />,
+  );
+
+  const badge = screen.getByText("уверенность 97%");
+  expect(badge.getAttribute("title")).toContain("модель Gemini");
+  expect(badge.getAttribute("title")).toContain("от 90%");
+});
+
+test("a checked nearest card says how sure Gemini was, and how sure it must be", () => {
+  render(
+    <CardColumn
+      heading={HEADING}
+      side={{
+        kind: "empty",
+        verdict: "not_found",
+        nearest: {
+          card: makeCard({ title: "мяу" }),
+          score: 0.3,
+          checked: true,
+        },
+        accept: 0.4237,
+        checkAccept: 0.899,
+      }}
+    />,
+  );
+
+  expect(screen.getByText(/уверенность 30%, а нужно от 90%/)).toBeDefined();
+});

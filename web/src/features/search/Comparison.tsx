@@ -79,7 +79,12 @@ export function Comparison({
     side = { kind: "error", message: error.message, onRetry };
     seam = { kind: "error" };
   } else if (settled && toy) {
-    side = { kind: "cards", matches: toy.matches, accept: settled.accept };
+    side = {
+      kind: "cards",
+      matches: toy.matches,
+      accept: settled.accept,
+      checkAccept: settled.check_accept ?? null,
+    };
     seam = toyVerdict(toy);
   } else if (settled) {
     const verdict =
@@ -91,6 +96,7 @@ export function Comparison({
       verdict,
       nearest: settled.nearest,
       accept: settled.accept,
+      checkAccept: settled.check_accept ?? null,
     };
     const { tone, short, title } = VERDICTS[verdict];
     seam = { kind: "verdict", tone, short, title };

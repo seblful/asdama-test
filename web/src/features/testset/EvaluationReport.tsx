@@ -54,6 +54,14 @@ function Headline({ totals }: { totals: EvaluationSummary }) {
         базы она не узнаёт: чаще всего игрушку в пакете, издалека или почти
         неотличимую от соседа по серии.
       </p>
+      {totals.checker && totals.search_score != null ? (
+        <p className="max-w-3xl text-pretty text-zinc-600">
+          Три самые похожие карточки перепроверяет модель Gemini: она замечает
+          цвет, детали и позы, которыми отличаются похожие игрушки. С проверкой
+          сбалансированная оценка — {formatScore(totals.score)}, без неё —{" "}
+          {formatScore(totals.search_score)}.
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -76,6 +84,14 @@ function Specifics({ totals }: { totals: EvaluationSummary }) {
           {formatScore(totals.accept)}, точный ответ — если лучшая карточка
           опережает вторую не меньше чем на {formatScore(totals.margin)}.
         </li>
+        {totals.check_accept != null && totals.check_margin != null ? (
+          <li>
+            Модель Gemini считает товар найденным, если уверена в карточке не
+            меньше чем на {formatPercent(totals.check_accept)}; точный ответ —
+            если вторая карточка отстаёт хотя бы на{" "}
+            {Math.round(totals.check_margin * 100)} процентных пунктов.
+          </li>
+        ) : null}
         <li>
           Сбалансированная оценка, среднее долей найденных и отклонённых —{" "}
           {formatScore(totals.score)}.

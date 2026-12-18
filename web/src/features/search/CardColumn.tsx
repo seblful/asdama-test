@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import type { Match } from "../../api/client";
-import { formatScore } from "../../lib/format";
+import { formatPercent, formatScore } from "../../lib/format";
 import { IconAlert, IconApprox, IconNone, IconSearch } from "../../ui/icons";
 import { PhotoFrame } from "../../ui/PhotoFrame";
 import { Article, WildberriesLink } from "../catalog/ProductCard";
@@ -11,17 +11,48 @@ export type CardSide =
   | { kind: "idle" }
   | { kind: "pending" }
   | { kind: "error"; message: string; onRetry?: () => void }
-  | { kind: "cards"; matches: readonly Match[]; accept: number }
+  | {
+      kind: "cards";
+      matches: readonly Match[];
+      accept: number;
+      checkAccept?: number | null;
+    }
   | {
       kind: "empty";
       verdict: "not_found" | "unclear" | "no_toy";
       nearest: Match | null;
       accept: number;
+      checkAccept?: number | null;
     };
 
-/** Say what the similarity measures, and from where a card counts as found. */
-function scoreTitle(accept: number): string {
-  return `Насколько фото похоже на карточку; товар считается найденным от ${formatScore(accept)}`;
+/** Where a card counts as found, on the scale of its score. */
+function threshold(
+  match: Match,
+  accept: number,
+  checkAccept: number | null,
+): string {
+  return match.checked && checkAccept !== null
+    ? formatPercent(checkAccept)
+    : formatScore(accept);
+}
+
+/** Say what the score measures, and from where a card counts as found. */
+function scoreTitle(
+  match: Match,
+  accept: number,
+  checkAccept: number | null,
+): string {
+  const from = threshold(match, accept, checkAccept);
+  return match.checked
+    ? `Насколько модель Gemini уверена, что на фото этот товар; товар считается найденным от ${from}`
+    : `Насколько фото похоже на карточку; товар считается найденным от ${from}`;
+}
+
+/** The score as a person reads it: Gemini's confidence, or the similarity. */
+function scoreLabel(match: Match): string {
+  return match.checked
+    ? `уверенность ${formatPercent(match.score)}`
+    : `сходство ${formatScore(match.score)}`;
 }
 
 /** A dashed frame's message: what is, or is not, there. */
@@ -47,16 +78,18 @@ function Message({
 function Cards({
   matches,
   accept,
+  checkAccept,
 }: {
   matches: readonly Match[];
   accept: number;
+  checkAccept: number | null;
 }) {
   const [shown, setShown] = useState(0);
   const match = matches[shown] ?? matches[0];
   if (match === undefined) {
     return null;
   }
-  const { card, score } = match;
+  const { card } = match;
   const several = matches.length > 1;
   return (
     <>
@@ -93,10 +126,10 @@ function Cards({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <Article nmId={card.nm_id} />
           <span
-            title={scoreTitle(accept)}
+            title={scoreTitle(match, accept, checkAccept)}
             className="rounded-lg bg-zinc-200/70 px-2 py-0.5 text-xs whitespace-nowrap text-zinc-600 tabular-nums"
           >
-            сходство {formatScore(score)}
+            {scoreLabel(match)}
           </span>
         </div>
         <WildberriesLink card={card} />
@@ -156,9 +189,9 @@ function NoCard({ side }: { side: Extract<CardSide, { kind: "empty" }> }) {
                 className="h-12 w-9 shrink-0 rounded-md object-cover opacity-70"
               />
               <span>
-                Ближе всех — «{side.nearest.card.title}»: сходство{" "}
-                {formatScore(side.nearest.score)}, а нужно от{" "}
-                {formatScore(side.accept)}
+                Ближе всех — «{side.nearest.card.title}»:{" "}
+                {scoreLabel(side.nearest)}, а нужно от{" "}
+                {threshold(side.nearest, side.accept, side.checkAccept ?? null)}
               </span>
             </div>
           ) : null}
@@ -177,7 +210,13 @@ function NoCard({ side }: { side: Extract<CardSide, { kind: "empty" }> }) {
 function Body({ side }: { side: CardSide }) {
   switch (side.kind) {
     case "cards":
-      return <Cards matches={side.matches} accept={side.accept} />;
+      return (
+        <Cards
+          matches={side.matches}
+          accept={side.accept}
+          checkAccept={side.checkAccept ?? null}
+        />
+      );
     case "empty":
       return <NoCard side={side} />;
     case "pending":
