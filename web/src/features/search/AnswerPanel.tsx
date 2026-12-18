@@ -1,11 +1,12 @@
+import type { ReactNode } from "react";
 import type { Match, SearchAnswer, Verdict } from "../../api/client";
-import { formatDuration, plural } from "../../lib/format";
+import { formatDuration, formatScore, plural } from "../../lib/format";
 import { IconAlert } from "../../ui/icons";
 import { Spinner } from "../../ui/Spinner";
 import { StatusIcon } from "../../ui/StatusIcon";
 import { ProductCard } from "../catalog/ProductCard";
 import { toyCount } from "./marks";
-import { OTHER_TOY, SEVERAL_TOYS, VERDICT_ORDER, VERDICTS } from "./verdicts";
+import { OTHER_TOY, VERDICTS } from "./verdicts";
 
 const TOYS = { one: "игрушка", few: "игрушки", many: "игрушек" };
 const STRANGERS = {
@@ -13,38 +14,6 @@ const STRANGERS = {
   few: "игрушки не похожи",
   many: "игрушек не похожи",
 };
-
-/** Before any search: the three answers the program can give. */
-function Rules() {
-  return (
-    <div>
-      <h2 className="text-lg font-semibold">Как отвечает программа</h2>
-      <p className="mt-1 text-sm text-zinc-500">
-        Загрузите фото или выберите фото покупателя ниже — ответ появится здесь.
-      </p>
-      <ul className="mt-6 space-y-5">
-        {VERDICT_ORDER.map((verdict) => (
-          <li key={verdict} className="flex gap-4">
-            <StatusIcon tone={VERDICTS[verdict].tone} />
-            <div>
-              <p className="font-medium">{VERDICTS[verdict].title}</p>
-              <p className="text-sm text-zinc-500">{VERDICTS[verdict].rule}</p>
-            </div>
-          </li>
-        ))}
-        <li className="flex gap-4">
-          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-zinc-900 text-xs font-semibold text-white">
-            2
-          </span>
-          <div>
-            <p className="font-medium">{SEVERAL_TOYS.title}</p>
-            <p className="text-sm text-zinc-500">{SEVERAL_TOYS.rule}</p>
-          </div>
-        </li>
-      </ul>
-    </div>
-  );
-}
 
 /** While the search runs: what it is doing, and room held for the answer. */
 function Searching() {
@@ -55,8 +24,7 @@ function Searching() {
         <p className="text-lg font-semibold">Ищем игрушку на фото…</p>
       </div>
       <p className="mt-1 text-sm text-zinc-500">
-        Детектор находит игрушки, SigLIP 2 сравнивает каждую с фото карточек
-        базы.
+        Находим игрушки на фото и сравниваем каждую с карточками базы.
       </p>
       <div className="mt-6 space-y-3">
         {[0, 1].map((row) => (
@@ -78,7 +46,13 @@ function Searching() {
 }
 
 /** The cards one toy may be: one if found, up to three ranked if not certain. */
-function MatchList({ matches }: { matches: readonly Match[] }) {
+function MatchList({
+  matches,
+  accept,
+}: {
+  matches: readonly Match[];
+  accept: number;
+}) {
   return (
     <ol className="mt-3 space-y-3">
       {matches.map((match, index) => (
@@ -86,6 +60,7 @@ function MatchList({ matches }: { matches: readonly Match[] }) {
           <ProductCard
             card={match.card}
             score={match.score}
+            accept={accept}
             rank={matches.length > 1 ? index + 1 : undefined}
           />
         </li>
@@ -142,7 +117,7 @@ function Answer({ answer }: { answer: SearchAnswer }) {
               verdict={answer.verdict === "found" ? "found" : "ambiguous"}
             />
           ) : null}
-          <MatchList matches={answer.matches} />
+          <MatchList matches={answer.matches} accept={answer.accept} />
         </section>
       ) : null}
       {answer.others.map((toy, index) => (
@@ -153,7 +128,7 @@ function Answer({ answer }: { answer: SearchAnswer }) {
           className="mt-6"
         >
           <ToyHeading number={index + 2} verdict={toy.verdict} />
-          <MatchList matches={toy.matches} />
+          <MatchList matches={toy.matches} accept={answer.accept} />
         </section>
       ))}
       {strangers > 0 ? (
@@ -171,11 +146,13 @@ function Answer({ answer }: { answer: SearchAnswer }) {
       {answer.nearest ? (
         <div className="mt-6">
           <p className="mb-3 text-sm text-zinc-500">
-            Ближайшая карточка — сходство ниже порога, поэтому это не ответ:
+            Самая похожая карточка — но сходство ниже порога{" "}
+            {formatScore(answer.accept)}, поэтому это не ответ:
           </p>
           <ProductCard
             card={answer.nearest.card}
             score={answer.nearest.score}
+            accept={answer.accept}
             muted
           />
         </div>
@@ -184,19 +161,24 @@ function Answer({ answer }: { answer: SearchAnswer }) {
   );
 }
 
-/** The answer side of the search: the rules, the search running, its answer or error. */
+/**
+ * The answer side of the search: what to try before a search, the search running,
+ * then its answer or error. One live region throughout, so each change is announced.
+ */
 export function AnswerPanel({
   answer,
   pending,
   error,
   onRetry,
+  idle,
 }: {
   answer?: SearchAnswer;
   pending: boolean;
   error?: Error | null;
   onRetry?: () => void;
+  idle?: ReactNode;
 }) {
-  let body = <Rules />;
+  let body = idle;
   if (pending) {
     body = <Searching />;
   } else if (error) {

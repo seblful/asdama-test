@@ -80,6 +80,15 @@ export function IconImagePlus(props: IconProps) {
   );
 }
 
+/** An arrow pointing right: go on. */
+export function IconArrowRight(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </Icon>
+  );
+}
+
 /** An arrow out of a box: opens another site. */
 export function IconExternal(props: IconProps) {
   return (

@@ -4,6 +4,7 @@ import type { ReviewPhoto } from "../../api/client";
 import { checkQuery, reviewPhotosQuery } from "../testset/queries";
 import { ReviewPhotoPicker } from "../testset/ReviewPhotoPicker";
 import { AnswerPanel } from "./AnswerPanel";
+import { ExamplePhotos } from "./ExamplePhotos";
 import { toyMarks } from "./marks";
 import { PhotoDrop } from "./PhotoDrop";
 import { QueryPhoto } from "./QueryPhoto";
@@ -19,6 +20,7 @@ interface Upload {
 /**
  * Search for a toy by photo: one the user brings, or a buyer's photo from the
  * held-out reviews, whose answer is then checked against the card the buyer got.
+ * Before either, a few of those photos stand ready as examples of each answer.
  *
  * The chosen review photo lives in the URL, so an answer can be linked to.
  */
@@ -109,6 +111,9 @@ export function PhotoSearch({
             pending={pending}
             error={error}
             onRetry={retry}
+            idle={
+              <ExamplePhotos photos={photos.data} onSelect={searchReview} />
+            }
           />
           {reviewing && check.data && !pending ? (
             <TruthCheck checked={check.data} />

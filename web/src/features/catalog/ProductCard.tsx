@@ -35,21 +35,32 @@ function Article({ nmId }: { nmId: number }) {
   );
 }
 
+/** What the similarity is, and from where it counts as found when that is known. */
+function scoreTitle(accept?: number): string {
+  const what = "Насколько фото похоже на карточку";
+  return accept === undefined
+    ? what
+    : `${what}; товар считается найденным от ${formatScore(accept)}`;
+}
+
 /**
  * A Wildberries card exactly as the catalog has it: photo, title, article, link.
- * A row in an answer, with the rank and score that put it there; a tile in the base.
+ * A row in an answer, with the rank and similarity that put it there, measured
+ * against the bar for found when given; a tile in the base.
  */
 export function ProductCard({
   card,
   layout = "row",
   rank,
   score,
+  accept,
   muted = false,
 }: {
   card: CatalogCard;
   layout?: "row" | "tile";
   rank?: number;
   score?: number;
+  accept?: number;
   muted?: boolean;
 }) {
   if (layout === "tile") {
@@ -104,10 +115,10 @@ export function ProductCard({
           </div>
           {score === undefined ? null : (
             <span
-              title="Сходство с фото после поправки CSLS"
-              className="shrink-0 rounded-lg bg-zinc-100 px-2 py-0.5 font-mono text-xs text-zinc-500 tabular-nums"
+              title={scoreTitle(accept)}
+              className="shrink-0 rounded-lg bg-zinc-100 px-2 py-0.5 text-xs whitespace-nowrap text-zinc-500 tabular-nums"
             >
-              {formatScore(score)}
+              сходство {formatScore(score)}
             </span>
           )}
         </div>

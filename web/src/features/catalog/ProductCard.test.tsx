@@ -15,7 +15,15 @@ test("shows the card's exact title, article, link and photo", () => {
       .getAttribute("href"),
   ).toBe(card.url);
   expect(screen.getByRole("img").getAttribute("src")).toBe(card.photo_url);
-  expect(screen.getByText("0,170")).toBeDefined();
+  expect(screen.getByText("сходство 0,170")).toBeDefined();
+});
+
+test("the similarity says from where a card counts as found", () => {
+  render(<ProductCard card={makeCard()} score={0.17} accept={0.4237} />);
+
+  expect(screen.getByText("сходство 0,170").getAttribute("title")).toBe(
+    "Насколько фото похоже на карточку; товар считается найденным от 0,424",
+  );
 });
 
 test("a ranked row says which variant it is", () => {

@@ -4,14 +4,18 @@ import { expect, test, vi } from "vitest";
 import { makeAnswer, makeCard } from "../../testing/fixtures";
 import { AnswerPanel } from "./AnswerPanel";
 
-test("before a search, lists the possible answers", () => {
-  render(<AnswerPanel pending={false} />);
+test("before a search, shows what to try in the answer's place", () => {
+  render(<AnswerPanel pending={false} idle={<p>Посмотрите на примерах</p>} />);
 
-  expect(screen.getByText("Товар найден")).toBeDefined();
-  expect(screen.getByText("Точный товар не определён")).toBeDefined();
-  expect(screen.getByText("Товар не найден в тестовой базе")).toBeDefined();
-  expect(screen.getByText("Игрушек на фото не найдено")).toBeDefined();
-  expect(screen.getByText("На фото несколько игрушек")).toBeDefined();
+  expect(screen.getByRole("region", { name: "Ответ" }).textContent).toContain(
+    "Посмотрите на примерах",
+  );
+});
+
+test("a search replaces what to try", () => {
+  render(<AnswerPanel pending idle={<p>Посмотрите на примерах</p>} />);
+
+  expect(screen.queryByText("Посмотрите на примерах")).toBeNull();
 });
 
 test("a found toy shows its one card", () => {
@@ -22,6 +26,9 @@ test("a found toy shows its one card", () => {
   );
   expect(screen.getAllByRole("article")).toHaveLength(1);
   expect(screen.getByText(/На фото 1 игрушка · ответ за 420 мс/)).toBeDefined();
+  expect(screen.getByText("сходство 0,170").getAttribute("title")).toContain(
+    "от 0,156",
+  );
 });
 
 test("an ambiguous answer shows up to three ranked variants", () => {
@@ -53,7 +60,7 @@ test("not found shows no answer, only the nearest card, marked as below the bar"
   render(<AnswerPanel pending={false} answer={answer} />);
 
   expect(screen.getByText("Товар не найден в тестовой базе")).toBeDefined();
-  expect(screen.getByText(/сходство ниже порога/)).toBeDefined();
+  expect(screen.getByText(/сходство ниже порога 0,156/)).toBeDefined();
   expect(screen.getByText(/сравнивалось всё фото/)).toBeDefined();
 });
 
