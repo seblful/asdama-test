@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from asdama_test.catalog.service import Catalog
+from asdama_test.clarity import load_probe
 from asdama_test.dataset import Card, DataLayout, read_jsonl
 from asdama_test.evaluate import blank_queries, fair
 from asdama_test.index import CatalogIndex
@@ -39,8 +40,9 @@ def load_context(settings: Settings, encoder: PhotoEncoder) -> AppContext:
     split = Split.load(layout.split)
     cards = {card.nm_id: card for card in read_jsonl(layout.cards, Card)}
     catalog = Catalog(layout, cards, split.base)
+    probe = load_probe(settings.model.clarity, encoder.embedder.model_name)
     finder = PhotoFinder(
-        Searcher(encoder, CatalogIndex.load(layout.index_dir)),
+        Searcher(encoder, CatalogIndex.load(layout.index_dir), probe),
         Thresholds(settings.match.accept, settings.match.margin),
         catalog,
     )

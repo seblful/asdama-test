@@ -4,6 +4,8 @@ A photo is first matched as a whole: the best card over the photo and its toy cr
 its main answer, which is what the single-toy evaluation measures. When the detector
 sees several toys, each one is then matched alone, so another purchase in the same
 photo gets its own card, and toys that match no card are counted rather than hidden.
+When nothing matches, a probe on the whole photo tells why: no toy at all, a toy that
+cannot be made out, or a clear toy that is not in the base.
 
 Ranking is kept apart from deciding: a `PhotoRanking` holds every ranking an answer
 needs, and `answer` applies the thresholds to it, cheaply enough for calibration to
@@ -19,6 +21,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PIL import Image
 
+from asdama_test.clarity import UNCLEAR_AT, ClarityProbe
 from asdama_test.images import Box, nested
 from asdama_test.index import CatalogIndex
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict, decide
@@ -33,6 +36,7 @@ class PhotoVerdict(StrEnum):
     FOUND = "found"
     AMBIGUOUS = "ambiguous"
     NOT_FOUND = "not_found"
+    UNCLEAR = "unclear"
     NO_TOY = "no_toy"
 
 
@@ -53,12 +57,15 @@ class PhotoRanking:
         toys: Every other toy the detector saw, each matched alone.
         boxes: All the toys the detector saw, most confident first.
         detector_ran: A detector looked for toys, so no boxes means no toy seen.
+        unclear: The chance that the photo's toy cannot be made out; None
+            without a probe.
     """
 
     main: ToyRanking
     toys: tuple[ToyRanking, ...]
     boxes: tuple[Box, ...]
     detector_ran: bool
+    unclear: float | None = None
 
 
 @dataclass(frozen=True)
@@ -80,6 +87,8 @@ class SearchResult:
         unmatched: Where the other toys are that match no card.
         boxes: Every toy the detector saw, most confident first.
         detector_ran: A detector looked for toys, so no boxes means no toy seen.
+        unclear: The chance that the photo's toy cannot be made out; None
+            without a probe.
     """
 
     main: ToyAnswer
@@ -87,14 +96,24 @@ class SearchResult:
     unmatched: tuple[Box, ...] = ()
     boxes: tuple[Box, ...] = ()
     detector_ran: bool = False
+    unclear: float | None = None
 
     @property
     def verdict(self) -> PhotoVerdict:
-        """Return the verdict on the photo; no toy when nothing was seen or matched."""
-        nothing = self.main.decision.verdict is Verdict.NOT_FOUND
-        if nothing and self.detector_ran and not self.boxes:
-            return PhotoVerdict.NO_TOY
-        return PhotoVerdict(self.main.decision.verdict.value)
+        """Return the verdict on the photo, telling apart the ways to match nothing.
+
+        A photo the detector saw no toy in has none, unless the probe finds it a
+        clear photo of a toy: the detector misses a toy in plain view now and then.
+        A toy the probe finds hard to make out is reported as such, not as missing
+        from the base; it only speaks when no card matched.
+        """
+        if self.main.decision.verdict is not Verdict.NOT_FOUND:
+            return PhotoVerdict(self.main.decision.verdict.value)
+        murky = self.unclear is not None and self.unclear >= UNCLEAR_AT
+        if self.detector_ran and not self.boxes:
+            clear = self.unclear is not None and not murky
+            return PhotoVerdict.NOT_FOUND if clear else PhotoVerdict.NO_TOY
+        return PhotoVerdict.UNCLEAR if murky else PhotoVerdict.NOT_FOUND
 
     @property
     def answers(self) -> tuple[ToyAnswer, ...]:
@@ -110,6 +129,7 @@ def rank_photo(
     views: Sequence[Box | None],
     *,
     detector_ran: bool,
+    unclear: float | None = None,
 ) -> PhotoRanking:
     """Rank the cards for a photo as a whole and for each of its other toys.
 
@@ -118,6 +138,7 @@ def rank_photo(
         vectors: One row per view of the photo.
         views: The box each row shows; None is the whole photo.
         detector_ran: A detector looked for toys in the photo.
+        unclear: The chance that the photo's toy cannot be made out, if known.
     """
     boxes = tuple(box for box in views if box is not None)
     ranking = tuple(index.rank(vectors))
@@ -129,7 +150,9 @@ def rank_photo(
         for row, box in enumerate(views)
         if box is not None and box != main_box and len(boxes) >= 2
     )
-    return PhotoRanking(ToyRanking(main_box, ranking), toys, boxes, detector_ran)
+    return PhotoRanking(
+        ToyRanking(main_box, ranking), toys, boxes, detector_ran, unclear
+    )
 
 
 def answer(ranked: PhotoRanking, thresholds: Thresholds) -> SearchResult:
@@ -169,7 +192,12 @@ def answer(ranked: PhotoRanking, thresholds: Thresholds) -> SearchResult:
             unmatched.insert(0, main.box)
         main = lead
     return SearchResult(
-        main, tuple(others), tuple(unmatched), ranked.boxes, ranked.detector_ran
+        main,
+        tuple(others),
+        tuple(unmatched),
+        ranked.boxes,
+        ranked.detector_ran,
+        ranked.unclear,
     )
 
 
@@ -194,18 +222,27 @@ def _without(decision: Decision, cards: set[int]) -> Decision:
 
 @dataclass(frozen=True)
 class Searcher:
-    """Embed photos with the index's own model and rank the cards for them."""
+    """Embed photos with the index's own model and rank the cards for them.
+
+    Args:
+        encoder: Embeds a photo's views.
+        index: The cards to rank, embedded by the same model.
+        probe: Tells a photo whose toy cannot be made out; optional.
+    """
 
     encoder: PhotoEncoder
     index: CatalogIndex
+    probe: ClarityProbe | None = None
 
     def __post_init__(self) -> None:
-        """Refuse an encoder whose vectors are not comparable with the index's."""
-        if self.encoder.embedder.model_name != self.index.embedder:
-            msg = (
-                f"the index was built with {self.index.embedder}, "
-                f"not {self.encoder.embedder.model_name}: rebuild it"
-            )
+        """Refuse an index or probe that reads another model's vectors."""
+        model = self.encoder.embedder.model_name
+        if model != self.index.embedder:
+            built = self.index.embedder
+            msg = f"the index was built with {built}, not {model}: rebuild it"
+            raise ValueError(msg)
+        if self.probe is not None and self.probe.embedder != model:
+            msg = f"the probe reads {self.probe.embedder}, not {model}: retrain it"
             raise ValueError(msg)
 
     def rank_all(self, photos: Sequence[Path]) -> list[PhotoRanking]:
@@ -220,7 +257,15 @@ class Searcher:
             encoded.vectors,
             encoded.views,
             detector_ran=self.encoder.detects,
+            unclear=self._unclear(encoded),
         )
+
+    def _unclear(self, encoded: EncodedImage) -> float | None:
+        """Return the probe's chance on the whole-photo view, if both are there."""
+        if self.probe is None or None not in encoded.views:
+            return None
+        row = encoded.views.index(None)
+        return float(self.probe.unclear(encoded.vectors[row : row + 1])[0])
 
     def search(self, photo: Image.Image, thresholds: Thresholds) -> SearchResult:
         """Return what the photo shows: its toys and the cards they match."""

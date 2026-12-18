@@ -25,7 +25,13 @@ from asdama_test.index import build_index
 from asdama_test.labels import PhotoLabel
 from asdama_test.logging import get_logger
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict
-from asdama_test.search import PhotoRanking, Searcher, SearchResult, answer
+from asdama_test.search import (
+    PhotoRanking,
+    PhotoVerdict,
+    Searcher,
+    SearchResult,
+    answer,
+)
 from asdama_test.split import Query, Split, make_split
 
 if TYPE_CHECKING:
@@ -193,7 +199,10 @@ class EdgeReport:
         no_toy: Photos with no toy to recognise.
         no_toy_quiet: Share of `no_toy` that were shown no card at all.
         no_toy_flagged: Share of `no_toy` reported as having no toy.
+        no_toy_unclear: Share of `no_toy` reported as a toy that cannot be made out.
         toy_flagged: Share of labelled photos of a toy reported as having none.
+        toy_unclear: Share of labelled photos of a toy reported as one that cannot
+            be made out.
     """
 
     single: int
@@ -204,7 +213,9 @@ class EdgeReport:
     no_toy: int
     no_toy_quiet: float
     no_toy_flagged: float
+    no_toy_unclear: float
     toy_flagged: float
+    toy_unclear: float
 
 
 def edge_report(
@@ -232,6 +243,11 @@ def edge_report(
     single_results = [r.answer(thresholds) for r in single]
     multi_results = [r.answer(thresholds) for r in multi]
     blank_results = [r.answer(thresholds) for r in no_toy]
+    toy_results = [*single_results, *multi_results]
+
+    def told(results: Sequence[SearchResult], verdict: PhotoVerdict) -> float:
+        return _share(result.verdict is verdict for result in results)
+
     return EdgeReport(
         single=len(single),
         extra_items=_share(bool(result.others) for result in single_results),
@@ -247,10 +263,10 @@ def edge_report(
         ),
         no_toy=len(no_toy),
         no_toy_quiet=_share(not result.answers for result in blank_results),
-        no_toy_flagged=_share(result.verdict == "no_toy" for result in blank_results),
-        toy_flagged=_share(
-            r.answer(thresholds).verdict == "no_toy" for r in ranked if r.label
-        ),
+        no_toy_flagged=told(blank_results, PhotoVerdict.NO_TOY),
+        no_toy_unclear=told(blank_results, PhotoVerdict.UNCLEAR),
+        toy_flagged=told(toy_results, PhotoVerdict.NO_TOY),
+        toy_unclear=told(toy_results, PhotoVerdict.UNCLEAR),
     )
 
 

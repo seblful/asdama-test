@@ -451,10 +451,20 @@
             "title": "No Toy Flagged",
             "description": "Share of them reported as no toy"
           },
+          "no_toy_unclear": {
+            "type": "number",
+            "title": "No Toy Unclear",
+            "description": "Share of them reported as a toy that cannot be made out"
+          },
           "toy_flagged": {
             "type": "number",
             "title": "Toy Flagged",
             "description": "Share of labelled photos of a toy wrongly reported as no toy"
+          },
+          "toy_unclear": {
+            "type": "number",
+            "title": "Toy Unclear",
+            "description": "Share of labelled photos of a toy reported as hard to make out"
           }
         },
         "type": "object",
@@ -467,7 +477,9 @@
           "no_toy",
           "no_toy_quiet",
           "no_toy_flagged",
-          "toy_flagged"
+          "no_toy_unclear",
+          "toy_flagged",
+          "toy_unclear"
         ],
         "title": "EdgeSummary",
         "description": "How the search copes with photos of several toys and photos of none."
@@ -673,6 +685,7 @@
           "found",
           "ambiguous",
           "not_found",
+          "unclear",
           "no_toy"
         ],
         "title": "PhotoVerdict",

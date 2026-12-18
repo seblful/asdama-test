@@ -1,12 +1,15 @@
 """Tests for searching the test base for an uploaded photo."""
 
 from io import BytesIO
+from pathlib import Path
 
 import httpx2
+import numpy as np
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from asdama_test.clarity import ClarityProbe
 from asdama_test.dataset import DataLayout
 from asdama_test.split import Split
 from tests.fakes import palette
@@ -122,3 +125,17 @@ def test_warm_up_searches_without_answering(evaluated: DataLayout) -> None:
         answer = upload(client, color).json()
 
     assert answer["matches"][0]["card"]["nm_id"] == nm_id
+
+
+def test_a_photo_too_murky_to_make_out_is_told_so(
+    evaluated: DataLayout, tmp_path: Path
+) -> None:
+    """With a probe that finds the photo murky, matching nothing means unclear."""
+    probe = tmp_path / "clarity.json"
+    ClarityProbe("fake/color", np.zeros(3, np.float32), 5.0).save(probe)
+
+    with serve(evaluated.root, accept=4, probe=probe) as client:
+        answer = upload(client, (128, 128, 128)).json()
+
+    assert answer["verdict"] == "unclear"
+    assert answer["matches"] == []

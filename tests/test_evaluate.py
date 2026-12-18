@@ -201,7 +201,22 @@ def test_edge_report_judges_several_toys_and_none() -> None:
     assert (edges.multi, edges.multi_found, edges.multi_items) == (2, 0.5, 0.5)
     assert (edges.single, edges.extra_items) == (1, 0.0)
     assert (edges.no_toy, edges.no_toy_quiet, edges.no_toy_flagged) == (1, 1.0, 0.0)
-    assert edges.toy_flagged == 0.0
+    assert (edges.no_toy_unclear, edges.toy_flagged, edges.toy_unclear) == (0, 0, 0)
+
+
+def test_edge_report_counts_toys_too_murky_to_make_out() -> None:
+    """A blank photo told unclear is credited; a toy photo told unclear is a cost."""
+    murky = PhotoRanking(
+        ToyRanking((0, 0, 1, 1), (Candidate(9, 0.3),)), (), ((0, 0, 1, 1),), True, 0.9
+    )
+    blank = RankedQuery(query(4, in_base=False), murky)
+    toy = RankedQuery(query(3, in_base=True), murky, label("c"))
+    clear = with_label(ranked(1, (0.9, 0.2), in_base=True), label("a"))
+
+    edges = edge_report([toy, clear], [blank], Thresholds(0.5, 0.05))
+
+    assert (edges.no_toy_unclear, edges.no_toy_flagged) == (1.0, 0.0)
+    assert (edges.toy_unclear, edges.toy_flagged) == (0.5, 0.0)
 
 
 def test_crowded_queries_skip_calibration_and_other_cards() -> None:

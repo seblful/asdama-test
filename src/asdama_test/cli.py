@@ -12,6 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
+import numpy as np
 import typer
 import uvicorn
 from rich.console import Console
@@ -20,6 +21,7 @@ from rich.table import Table
 
 from asdama_test import PROJECT_NAME, __version__
 from asdama_test.app import create_app
+from asdama_test.clarity import load_probe
 from asdama_test.collect import collect as collect_dataset
 from asdama_test.dataset import Card, DataLayout, Review, read_jsonl
 from asdama_test.evaluate import (
@@ -62,8 +64,14 @@ _VERDICTS = {
         "[bold yellow]Точный товар не определён: подходят несколько карточек[/]"
     ),
     PhotoVerdict.NOT_FOUND: "[bold red]Товар не найден в тестовой базе[/]",
+    PhotoVerdict.UNCLEAR: (
+        "[bold yellow]Игрушку не рассмотреть: она в упаковке, далеко или кадр "
+        "нечёткий. Сфотографируйте её без упаковки и крупнее[/]"
+    ),
     PhotoVerdict.NO_TOY: "[bold red]Игрушек на фото не найдено[/]",
 }
+# Embedding a few photos at a time keeps their decoded pixels out of memory.
+_PROBE_BATCH = 16
 _OTHER_TOY = {
     Verdict.FOUND: "[green]Ещё одна игрушка на фото — найдена:[/]",
     Verdict.AMBIGUOUS: "[yellow]Ещё одна игрушка на фото — подходят несколько:[/]",
@@ -188,6 +196,48 @@ def finetune(
     console.print(table)
     console.print(f"Лучшая эпоха: {result.best_epoch}")
     console.print(f"ASDAMA_TEST_MODEL__ADAPTER={out}")
+
+
+@app.command("train-clarity")
+def train_clarity() -> None:
+    """Teach the search to tell a photo whose toy cannot be made out, on Ozon photos.
+
+    Learns from the labelled Ozon buyer photos only, so every Wildberries photo still
+    tests it. Saves the probe where ASDAMA_TEST_MODEL__CLARITY points.
+    """
+    from asdama_test.clarity import UNCLEAR_AT, fit_probe, out_of_fold
+
+    settings = configure()
+    if not settings.model.clarity:
+        console.print("[red]ASDAMA_TEST_MODEL__CLARITY пуст: некуда сохранить[/]")
+        raise typer.Exit(1)
+    ozon = OzonLayout(settings.data.dir / "ozon")
+    labels = read_labels(ozon.labels)
+    photos = sorted(labels)
+    embedder = _encoder(settings).embedder
+    vectors = np.concatenate(
+        [
+            embedder.embed([load_image(ozon.root / photo) for photo in batch])
+            for batch in (
+                photos[start : start + _PROBE_BATCH]
+                for start in range(0, len(photos), _PROBE_BATCH)
+            )
+        ]
+    )
+    unclear = np.array([labels[photo].verdict == "unusable" for photo in photos])
+    flagged = out_of_fold(vectors, unclear) >= UNCLEAR_AT
+    out = Path(settings.model.clarity)
+    fit_probe(vectors, unclear, embedder.model_name).save(out)
+    table = Table("фото Ozon", "сколько", "названо «не рассмотреть»", title="Проба")
+    table.add_row("игрушку не рассмотреть", str(unclear.sum()), _rate(flagged[unclear]))
+    table.add_row("игрушка видна", str((~unclear).sum()), _rate(flagged[~unclear]))
+    console.print(table)
+    console.print("Доли — по пробам, обученным без этих фото.")
+    console.print(f"ASDAMA_TEST_MODEL__CLARITY={out}")
+
+
+def _rate(flags: np.ndarray) -> str:
+    return f"{flags.mean():.0%}" if len(flags) else "—"
 
 
 def _ozon_boxes(
@@ -524,7 +574,9 @@ def _encoder(settings: Settings) -> PhotoEncoder:
 
 def _searcher(settings: Settings) -> Searcher:
     index = CatalogIndex.load(DataLayout(settings.data.dir).index_dir)
-    return Searcher(_encoder(settings), index)
+    encoder = _encoder(settings)
+    probe = load_probe(settings.model.clarity, encoder.embedder.model_name)
+    return Searcher(encoder, index, probe)
 
 
 def _report_table(reports: Mapping[str, Report]) -> Table:
@@ -610,9 +662,15 @@ def _edge_table(edges: EdgeReport) -> Table:
     )
     table.add_row("нет игрушки: так и сказано", "", f"{edges.no_toy_flagged:.0%}")
     table.add_row(
+        "нет игрушки: сказано «не рассмотреть»", "", f"{edges.no_toy_unclear:.0%}"
+    )
+    table.add_row(
         "есть игрушка: сказано, что нет",
         str(edges.single + edges.multi),
         f"{edges.toy_flagged:.0%}",
+    )
+    table.add_row(
+        "есть игрушка: сказано «не рассмотреть»", "", f"{edges.toy_unclear:.0%}"
     )
     return table
 

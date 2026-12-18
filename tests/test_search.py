@@ -2,17 +2,21 @@
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PIL import Image
 
+from asdama_test.clarity import ClarityProbe
 from asdama_test.dataset import DataLayout
 from asdama_test.images import Box
 from asdama_test.index import build_index
-from asdama_test.matcher import Candidate, Thresholds, Verdict
+from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict
 from asdama_test.search import (
     PhotoRanking,
     PhotoVerdict,
     Searcher,
+    SearchResult,
+    ToyAnswer,
     ToyRanking,
     answer,
 )
@@ -204,3 +208,59 @@ def test_the_better_match_claims_a_box_first() -> None:
 
     assert [toy.box for toy in result.others] == [(25, 5, 35, 15)]
     assert result.unmatched == ()
+
+
+NOTHING = ToyAnswer(None, Decision(Verdict.NOT_FOUND, ()), ())
+BOX = (0, 0, 10, 10)
+
+
+@pytest.mark.parametrize(
+    ("boxes", "unclear", "verdict"),
+    [
+        ((BOX,), 0.9, PhotoVerdict.UNCLEAR),
+        ((BOX,), 0.1, PhotoVerdict.NOT_FOUND),
+        ((BOX,), None, PhotoVerdict.NOT_FOUND),
+        ((), 0.9, PhotoVerdict.NO_TOY),
+        ((), None, PhotoVerdict.NO_TOY),
+        ((), 0.1, PhotoVerdict.NOT_FOUND),
+    ],
+)
+def test_matching_nothing_is_told_apart_by_the_probe(
+    boxes: tuple[Box, ...], unclear: float | None, verdict: PhotoVerdict
+) -> None:
+    """A murky toy cannot be made out; a clear photo the detector missed has a toy."""
+    result = SearchResult(NOTHING, boxes=boxes, detector_ran=True, unclear=unclear)
+
+    assert result.verdict is verdict
+
+
+def test_a_found_card_is_never_hidden_by_the_probe() -> None:
+    """The probe only speaks when no card matched."""
+    found = ToyAnswer(
+        BOX, Decision(Verdict.FOUND, ranking((1, 0.9))), ranking((1, 0.9))
+    )
+
+    result = SearchResult(found, boxes=(BOX,), detector_ran=True, unclear=0.99)
+
+    assert result.verdict is PhotoVerdict.FOUND
+
+
+def test_the_searcher_asks_the_probe_about_the_whole_photo(tmp_path: Path) -> None:
+    """A probe that finds red murky makes a red photo that matches nothing unclear."""
+    plain = searcher_with(tmp_path, HalvesDetector())
+    probe = ClarityProbe("fake/color", np.array([20.0, -20.0, -20.0], np.float32), 0.0)
+    searcher = Searcher(plain.encoder, plain.index, probe)
+
+    red = searcher.search(Image.new("RGB", (40, 20), RED), Thresholds(4, 0.1))
+    blue = searcher.search(Image.new("RGB", (40, 20), BLUE), Thresholds(4, 0.1))
+
+    assert red.verdict is PhotoVerdict.UNCLEAR
+    assert blue.verdict is PhotoVerdict.NOT_FOUND
+
+
+def test_a_probe_for_another_model_is_refused(searcher: Searcher) -> None:
+    """Its weights read vectors of another model, so its chances would mean nothing."""
+    probe = ClarityProbe("another/model", np.zeros(3, np.float32), 0.0)
+
+    with pytest.raises(ValueError, match="retrain"):
+        Searcher(searcher.encoder, searcher.index, probe)

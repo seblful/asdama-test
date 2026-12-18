@@ -5,17 +5,27 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 import uvicorn
+from PIL import Image
 from typer.testing import CliRunner
 
 import asdama_test
 from asdama_test import __version__, cli
+from asdama_test.clarity import ClarityProbe
 from asdama_test.cli import app
 from asdama_test.dataset import DataLayout
 from asdama_test.split import Split
 from asdama_test.vision import PhotoEncoder
-from tests.fakes import ColorEmbedder, make_card, make_review, palette, write_dataset
+from tests.fakes import (
+    ColorEmbedder,
+    make_card,
+    make_review,
+    palette,
+    save_photo,
+    write_dataset,
+)
 
 runner = CliRunner()
 
@@ -34,6 +44,7 @@ def layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DataLayout:
         dict(zip(range(1, 13), palette(12), strict=True)),
     )
     monkeypatch.setenv("ASDAMA_TEST_DATA__DIR", str(layout.root))
+    monkeypatch.setenv("ASDAMA_TEST_MODEL__CLARITY", "")
     monkeypatch.setattr(
         cli, "_encoder", lambda _settings: PhotoEncoder(ColorEmbedder(), None)
     )
@@ -217,3 +228,41 @@ def test_openapi_prints_the_schema() -> None:
 
     assert result.exit_code == 0, result.output
     assert "/api/cards" in json.loads(result.stdout)["paths"]
+
+
+def test_train_clarity_learns_from_labelled_ozon_photos(
+    layout: DataLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grey parcels and colourful toys teach a probe, saved where the settings say."""
+    ozon = layout.root / "ozon"
+    greys = [("unusable", (118 + i, 120 + i, 122 + i)) for i in range(10)]
+    toys = [("same", color) for color in palette(20)]
+    rows = []
+    for i, (verdict, color) in enumerate([*greys, *toys]):
+        photo = f"media/review_photos/u{i}/0.webp"
+        save_photo(ozon / photo, color)
+        rows.append(
+            {
+                "photo": photo,
+                "product": i,
+                "verdict": verdict,
+                "packaged": False,
+                "other_toys": False,
+                "agreed": True,
+            }
+        )
+    (ozon / "labels.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    out = layout.root / "models" / "clarity.json"
+    monkeypatch.setenv("ASDAMA_TEST_MODEL__CLARITY", str(out))
+
+    result = runner.invoke(app, ["train-clarity"])
+
+    assert result.exit_code == 0, result.output
+    probe = ClarityProbe.load(out)
+    assert probe.embedder == "fake/color"
+    grey, red = ColorEmbedder().embed(
+        [Image.new("RGB", (4, 4), (120, 121, 122)), Image.new("RGB", (4, 4), "red")]
+    )
+    assert probe.unclear(np.stack([grey, red])).round().tolist() == [1, 0]

@@ -133,11 +133,8 @@ def _scene(label: PhotoLabel | None) -> Scene | None:
 
 def _decision(answer: SearchAnswer) -> Decision:
     """Return the decision on the main toy, as the evaluation judges it."""
-    verdict = (
-        Verdict.NOT_FOUND
-        if answer.verdict is PhotoVerdict.NO_TOY
-        else Verdict(answer.verdict.value)
-    )
+    shown = answer.verdict in {PhotoVerdict.FOUND, PhotoVerdict.AMBIGUOUS}
+    verdict = Verdict(answer.verdict.value) if shown else Verdict.NOT_FOUND
     return _shown(verdict, answer.matches)
 
 

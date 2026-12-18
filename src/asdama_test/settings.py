@@ -44,6 +44,11 @@ class ModelSettings(BaseModel):
         default="google/siglip2-so400m-patch14-384",
         description="Hugging Face image embedding model",
     )
+    clarity: str = Field(
+        default="data/models/clarity.json",
+        description="Probe that tells a photo whose toy cannot be made out, from "
+        "`train-clarity`; without it such photos are reported as not found",
+    )
     adapter: str = Field(
         default="data/models/siglip2-so400m-patch14-384-ozon-b4.safetensors",
         description="Fine-tuned last blocks of the embedder, from `finetune`; the base "
