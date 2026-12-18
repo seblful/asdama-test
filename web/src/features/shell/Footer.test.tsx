@@ -5,7 +5,5 @@ import { Footer } from "./Footer";
 test("says what the app is and what it is built on", () => {
   render(<Footer />);
 
-  expect(screen.getByRole("contentinfo").textContent).toContain(
-    "Grounding DINO",
-  );
+  expect(screen.getByRole("contentinfo").textContent).toContain("YOLOE-26");
 });

@@ -1,8 +1,8 @@
 """Turn photos into embedding vectors: find the toy, then embed each view of it.
 
 Catalog photos are infographics (banners, logos, a series-wide template) and review
-photos show the toy in a hand, a bag or a box. Cropping the toy with a zero-shot
-detector removes most of that; the whole photo is embedded as well, as a fallback for
+photos show the toy in a hand, a bag or a box. Cropping the toy with a detector
+removes most of that; the whole photo is embedded as well, as a fallback for
 photos the detector misreads, and a card scores its best-matching view.
 """
 
@@ -16,12 +16,7 @@ import numpy as np
 import torch
 from PIL import Image
 from safetensors.torch import load_file
-from transformers import (
-    AutoImageProcessor,
-    AutoModel,
-    AutoModelForZeroShotObjectDetection,
-    AutoProcessor,
-)
+from transformers import AutoImageProcessor, AutoModel
 from transformers.utils import logging as transformers_logging
 
 from asdama_test.images import Box, distinct_toys, load_image, pad_to_square
@@ -148,50 +143,78 @@ class Embedder:
         return np.concatenate(rows) if rows else np.zeros((0, 0), np.float32)
 
 
-class Cropper:
-    """Find the toys in a photo with a zero-shot detector and cut them out."""
+class ToyFinder:
+    """Find the toys in a photo with the fine-tuned detector and cut them out.
+
+    The detector is YOLOE-26 small taught to find toys on Ozon photos by
+    `scripts/train_detector.py`, exported to TorchScript so the search runs it with
+    PyTorch alone and without the training library.
+
+    Args:
+        path: The exported detector.
+        device: Where to run it; `auto` picks CUDA when available.
+        threshold: Lowest confidence counted as a toy.
+        max_crops: Most toys cut out of one photo.
+        size: The side of the square the detector was exported for.
+    """
 
     def __init__(
         self,
-        model_name: str,
-        prompt: str,
+        path: Path,
         device: str,
         *,
-        threshold: float = 0.2,
+        threshold: float = 0.25,
         max_crops: int = 6,
-        resolution: int = 400,
+        size: int = 640,
     ) -> None:
         self._device = resolve_device(device)
-        self._prompt = prompt
+        self._model = torch.jit.load(str(path), map_location=self._device).eval()
         self._threshold = threshold
         self._max_crops = max_crops
-        # A toy fills much of the frame, so 400 px finds the same boxes as the
-        # detector's default 800 px, 3.5 times faster on a CPU.
-        self._processor = AutoProcessor.from_pretrained(
-            model_name,
-            size={"shortest_edge": resolution, "longest_edge": resolution * 5 // 3},
-        )
-        self._model = (
-            AutoModelForZeroShotObjectDetection.from_pretrained(model_name)
-            .eval()
-            .to(self._device)
-        )
+        self._size = size
 
     @torch.inference_mode()
     def boxes(self, image: Image.Image) -> list[Box]:
         """Return the boxes worth cropping, most confident first."""
-        inputs = self._processor(images=image, text=self._prompt, return_tensors="pt")
-        inputs = inputs.to(self._device)
-        detection = self._processor.post_process_grounded_object_detection(
-            self._model(**inputs),
-            inputs["input_ids"],
-            threshold=self._threshold,
-            text_threshold=self._threshold,
-            target_sizes=[(image.height, image.width)],
-        )[0]
-        order = detection["scores"].argsort(descending=True).tolist()
-        raw = [detection["boxes"][i].tolist() for i in order]
+        pixels, scale, (left, top) = letterbox(image.convert("RGB"), self._size)
+        # Each row is x0, y0, x1, y1, confidence, class in the letterboxed square.
+        rows = self._model(pixels.to(self._device))[0].float().cpu()
+        rows = rows[rows[:, 4] >= self._threshold]
+        rows = rows[rows[:, 4].argsort(descending=True)]
+        raw = [
+            (
+                (x0 - left) / scale,
+                (y0 - top) / scale,
+                (x1 - left) / scale,
+                (y1 - top) / scale,
+            )
+            for x0, y0, x1, y1 in rows[:, :4].tolist()
+        ]
         return distinct_toys(list(_useful_boxes(raw, image.size)))[: self._max_crops]
+
+
+def letterbox(
+    image: Image.Image, size: int
+) -> tuple[torch.Tensor, float, tuple[int, int]]:
+    """Fit a photo into a grey square, the way the detector saw photos in training.
+
+    Returns:
+        A batch of one RGB image scaled to [0, 1], the scale the photo was resized
+        by, and the left and top padding.
+    """
+    scale = min(size / image.width, size / image.height)
+    width, height = round(image.width * scale), round(image.height * scale)
+    # Rounded as Ultralytics does, so the toy lands on the same pixels as in training.
+    left, top = round((size - width) / 2 - 0.1), round((size - height) / 2 - 0.1)
+    array = torch.from_numpy(np.asarray(image, dtype=np.float32) / 255)
+    # Without antialiasing, like the OpenCV resize the detector was trained through;
+    # PIL's smoother downscaling costs it half its confidence.
+    resized = torch.nn.functional.interpolate(
+        array.permute(2, 0, 1)[None], (height, width), mode="bilinear"
+    )
+    pixels = torch.full((1, 3, size, size), 114 / 255)
+    pixels[..., top : top + height, left : left + width] = resized
+    return pixels, scale, (left, top)
 
 
 def _useful_boxes(
@@ -345,6 +368,21 @@ def existing_adapter(path: str) -> Path | None:
     return adapter
 
 
+def detector_from_settings(settings: ModelSettings) -> ToyFinder | None:
+    """Load the detector the settings name; None when unset or not on disk.
+
+    Without it every photo is one full view, which still works but sees toys in a
+    crowd and in a hand less well.
+    """
+    if not settings.detector:
+        return None
+    path = Path(settings.detector)
+    if not path.exists():
+        log.warning("detector not found, photos are not cropped", detector=str(path))
+        return None
+    return ToyFinder(path, settings.device, threshold=settings.detector_threshold)
+
+
 def encoder_from_settings(
     settings: ModelSettings, views: Views = "both"
 ) -> PhotoEncoder:
@@ -357,9 +395,4 @@ def encoder_from_settings(
     embedder = Embedder(
         settings.embedder, settings.device, existing_adapter(settings.adapter)
     )
-    cropper = (
-        Cropper(settings.detector, settings.detector_prompt, settings.device)
-        if settings.detector
-        else None
-    )
-    return PhotoEncoder(embedder, cropper, views)
+    return PhotoEncoder(embedder, detector_from_settings(settings), views)

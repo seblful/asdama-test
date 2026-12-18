@@ -55,11 +55,12 @@ class ModelSettings(BaseModel):
         "model is used when the file is missing or the value empty",
     )
     detector: str = Field(
-        default="IDEA-Research/grounding-dino-tiny",
-        description="Zero-shot detector that crops the toy; empty disables cropping",
+        default="data/models/yoloe-26s-toy.torchscript",
+        description="Toy detector exported by scripts/train_detector.py; photos are "
+        "not cropped when the file is missing or the value empty",
     )
-    detector_prompt: str = Field(
-        default="a toy.", description="What the detector looks for"
+    detector_threshold: float = Field(
+        default=0.25, ge=0, le=1, description="Lowest confidence counted as a toy"
     )
     device: Literal["auto", "cpu", "cuda"] = Field(
         default="auto", description="Torch device; auto picks CUDA when available"

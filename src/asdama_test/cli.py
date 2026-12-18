@@ -185,7 +185,8 @@ def finetune(
         ozon, read_jsonl(ozon.products, OzonProduct), read_labels(ozon.labels)
     )
     models = DataLayout(settings.data.dir).models
-    boxes = _ozon_boxes(settings, ozon, toys, models / "ozon-boxes.json")
+    detector = Path(settings.model.detector).stem or "none"
+    boxes = _ozon_boxes(settings, ozon, toys, models / f"ozon-boxes-{detector}.json")
     model = settings.model
     out = models / f"{model.embedder.split('/')[-1]}-ozon-b{blocks}.safetensors"
     options = TuneOptions(epochs, batch, lr, holdout, seed)
@@ -255,7 +256,7 @@ def _ozon_boxes(
     The detector leaves the GPU before training starts, which needs all of it.
     """
     from asdama_test.finetune import all_photos, detect_boxes
-    from asdama_test.vision import Cropper
+    from asdama_test.vision import detector_from_settings
 
     paths = all_photos(toys)
     known: dict[str, list[list[int]]] = (
@@ -264,9 +265,8 @@ def _ozon_boxes(
     missing = [
         path for path in paths if path.relative_to(ozon.root).as_posix() not in known
     ]
-    if missing and settings.model.detector:
-        model = settings.model
-        detector = Cropper(model.detector, model.detector_prompt, model.device)
+    detector = detector_from_settings(settings.model) if missing else None
+    if detector is not None:
         found = detect_boxes(missing, detector)
         known |= {
             path.relative_to(ozon.root).as_posix(): [list(box) for box in boxes]
