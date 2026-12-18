@@ -18,7 +18,7 @@ from typing import Final
 
 import numpy as np
 import torch
-from PIL import Image, ImageOps
+from PIL import Image
 from safetensors.torch import save_file
 from torch.utils.checkpoint import checkpoint
 from transformers import AutoImageProcessor, AutoModel
@@ -90,15 +90,12 @@ def split_products(
 
 
 def views(image: Image.Image, boxes: Sequence[Box]) -> list[Image.Image]:
-    """Return the views training sees: the whole photo, its surest toy, mirrored.
+    """Return the views training sees: the whole photo and its surest toy.
 
     The search embeds the whole photo and its toys, so training shows the model
-    both; the mirrored toy stands in for the other side of it.
+    both. Every view is cached in memory, so there are no more of them.
     """
-    if not boxes:
-        return [image, ImageOps.mirror(image)]
-    toy = image.crop(boxes[0])
-    return [image, toy, ImageOps.mirror(toy)]
+    return [image, image.crop(boxes[0])] if boxes else [image]
 
 
 class TowerTuner(torch.nn.Module):
@@ -272,7 +269,7 @@ def frozen_views(
     """Run every view of every photo through the frozen blocks once.
 
     Training then runs only the blocks that learn, several times faster; the views
-    are fixed, so the whole photo, the toy and its mirror image are the augmentation.
+    are fixed, so the whole photo and the toy are the only augmentation.
     """
     cached = {}
     for done, path in enumerate(paths, 1):
@@ -304,13 +301,12 @@ def validate(
     best-matching view, as the search scores cards.
     """
     tuner.eval()
-    owners, hidden = [], []
+    owners, blocks = [], []
     for index, toy in enumerate(gallery):
         for path in toy.gallery:
-            searched = cached[path][:2]
-            hidden.append(searched)
-            owners += [index] * len(searched)
-    vectors = _embed_cached(tuner, torch.cat(hidden))
+            blocks.append(_embed_cached(tuner, cached[path]))
+            owners += [index] * len(cached[path])
+    vectors = np.concatenate(blocks)
     owner = np.array(owners)
     position = {toy.key: index for index, toy in enumerate(gallery)}
     hits = total = 0
