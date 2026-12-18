@@ -3,8 +3,8 @@ import { IconSearch } from "../../ui/icons";
 
 const PAGES = [
   { to: "/", label: "Поиск" },
-  { to: "/base", label: "Тестовая база" },
-  { to: "/check", label: "Проверка" },
+  { to: "/base", label: "База товаров" },
+  { to: "/check", label: "Точность" },
 ] as const;
 
 /** The bar on every page: what the app is, and its three pages. */
@@ -19,7 +19,8 @@ export function Header() {
           <span className="grid size-8 place-items-center rounded-xl bg-zinc-900 text-white">
             <IconSearch className="size-4" />
           </span>
-          <span>
+          {/* Below 420px the three pages need the room; the name stays for screen readers. */}
+          <span className="sr-only min-[420px]:not-sr-only">
             ASDAMA{" "}
             <span className="hidden font-normal text-zinc-500 sm:inline">
               · поиск по фото
