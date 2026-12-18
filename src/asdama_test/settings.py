@@ -45,9 +45,9 @@ class ModelSettings(BaseModel):
         description="Hugging Face image embedding model",
     )
     adapter: str = Field(
-        default="",
-        description="Fine-tuned last blocks of the embedder, from `finetune`; empty "
-        "keeps the base model",
+        default="data/models/siglip2-so400m-patch14-384-ozon-b4.safetensors",
+        description="Fine-tuned last blocks of the embedder, from `finetune`; the base "
+        "model is used when the file is missing or the value empty",
     )
     detector: str = Field(
         default="IDEA-Research/grounding-dino-tiny",
@@ -67,13 +67,13 @@ class MatchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     accept: float = Field(
-        default=0.1325,
+        default=0.4237,
         ge=-4,
         le=4,
         description="Lowest best-card score (CSLS-corrected) counted as found",
     )
     margin: float = Field(
-        default=0.03,
+        default=0.1,
         ge=0,
         le=2,
         description="Lead over the runner-up that makes a match exact",

@@ -55,7 +55,8 @@ function Searching() {
         <p className="text-lg font-semibold">Ищем игрушку на фото…</p>
       </div>
       <p className="mt-1 text-sm text-zinc-500">
-        Детектор находит игрушку, SigLIP 2 сравнивает её с фото карточек базы.
+        Детектор находит игрушки, SigLIP 2 сравнивает каждую с фото карточек
+        базы.
       </p>
       <div className="mt-6 space-y-3">
         {[0, 1].map((row) => (
