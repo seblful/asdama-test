@@ -1,0 +1,198 @@
+"""Tests for choosing the photos that train and validate, apart from the evaluation."""
+
+import io
+import random
+from pathlib import Path
+
+from PIL import Image
+
+from asdama_test.finetune import TrainingProduct, split_products
+from asdama_test.images import fingerprint, same_photo
+from asdama_test.labels import PhotoLabel
+from asdama_test.split import Query, Split
+from asdama_test.training_set import (
+    PER_CARD,
+    TrainingPhoto,
+    drop_reposts,
+    hold_out_toys,
+    make_training_set,
+    toy_groups,
+    wildberries_photos,
+)
+from tests.fakes import make_card, make_review, palette
+
+CARDS = [
+    make_card(1, imt_id=10, title="дрим"),
+    make_card(2, imt_id=10, title="дрим синий"),
+    make_card(3, imt_id=20, title="тумка"),
+    make_card(4, imt_id=30, title="Тумка"),
+    make_card(5, imt_id=40, title="грамбл"),
+]
+
+
+def label(photo: str, verdict: str = "same") -> PhotoLabel:
+    """Label a photo as showing, or not, the card the buyer received."""
+    return PhotoLabel.model_validate(
+        {"photo": photo, "product": 0, "verdict": verdict, "packaged": False}
+        | {"agreed": True}
+    )
+
+
+def evaluation() -> Split:
+    """An evaluation of card 1 with one query photo and one reference photo."""
+    query = Query(
+        photo="q/0.webp",
+        review_id="q",
+        nm_id=1,
+        in_base=True,
+        sibling_in_base=False,
+        part="test",
+    )
+    return Split(seed=0, base=(1,), queries=(query,), reference=("ref/0.webp",))
+
+
+def test_cards_sharing_reviews_or_a_title_are_one_toy() -> None:
+    """A product group is one toy, and so is one title listed in two groups."""
+    toy = toy_groups(CARDS)
+
+    assert toy[1] == toy[2]
+    assert toy[3] == toy[4]
+    assert len({toy[1], toy[3], toy[5]}) == 3
+
+
+def test_nothing_the_evaluation_uses_trains() -> None:
+    """Sibling, reference, unlabelled, other-toy and reposted photos stay out."""
+    reviews = [
+        make_review(name, nm_id)
+        for name, nm_id in [
+            ("sib", 2),
+            ("t3", 3),
+            ("t4", 4),
+            ("g", 5),
+            ("ref", 5),
+            ("odd", 5),
+            ("new", 5),
+            ("dup", 5),
+        ]
+    ]
+    photos = {r.review_id: [f"{r.review_id}/0.webp"] for r in reviews}
+    prints = {
+        p: random.Random(i).getrandbits(64)
+        for i, p in enumerate(
+            ["q/0.webp", "ref/0.webp", *(ps[0] for ps in photos.values())]
+        )
+    }
+    prints["dup/0.webp"] = prints["q/0.webp"]
+    labels = {ps[0]: label(ps[0]) for ps in photos.values() if ps[0] != "new/0.webp"}
+    labels["odd/0.webp"] = label("odd/0.webp", "different")
+
+    kept, excluded = wildberries_photos(
+        CARDS, reviews, photos, labels, evaluation(), prints, seed=0
+    )
+
+    assert sorted(photo for photo, _, _ in kept) == [
+        "g/0.webp",
+        "t3/0.webp",
+        "t4/0.webp",
+    ]
+    assert excluded.evaluated_toy == 1
+    assert excluded.reference == 1
+    assert excluded.unlabelled == 1
+    assert excluded.not_the_product == 1
+    assert excluded.repeated == 1
+
+
+def test_one_card_gives_at_most_the_cap() -> None:
+    """A buyer with many photos cannot outweigh the other cards."""
+    reviews = [make_review(f"r{i}", 5) for i in range(PER_CARD + 3)]
+    photos = {r.review_id: [f"{r.review_id}/0.webp"] for r in reviews}
+    prints = {
+        p: random.Random(i).getrandbits(64)
+        for i, p in enumerate(
+            ["q/0.webp", "ref/0.webp", *(ps[0] for ps in photos.values())]
+        )
+    }
+    labels = {ps[0]: label(ps[0]) for ps in photos.values()}
+
+    kept, excluded = wildberries_photos(
+        CARDS, reviews, photos, labels, evaluation(), prints, seed=0
+    )
+
+    assert len(kept) == PER_CARD
+    assert excluded.over_the_cap == 3
+
+
+def test_validation_takes_whole_toys_near_its_share() -> None:
+    """Toys go to validation whole, a big one is skipped, and training keeps some."""
+    sizes = {"big": 60, "a": 10, "b": 8, "c": 7, "d": 15}
+
+    held = hold_out_toys(sizes, 0.15, seed=0)
+
+    assert "big" not in held
+    assert 0 < sum(sizes[name] for name in held) <= 2 * 0.15 * sum(sizes.values())
+    assert set(sizes) - held
+
+
+def test_no_toy_trains_and_validates(tmp_path: Path) -> None:
+    """Ozon validates on the fine-tuning's held-out toys; no toy is on both sides."""
+    ozon = [
+        TrainingProduct(key, (tmp_path / f"ozon/{key}.webp",), ()) for key in range(20)
+    ]
+    wildberries = [(f"w{i}.webp", i, f"wildberries:{i % 6}") for i in range(30)]
+    excluded = wildberries_photos(
+        CARDS, [], {}, {}, evaluation(), {"q/0.webp": 0, "ref/0.webp": 1}, seed=0
+    )[1]
+
+    names = [f"ozon/{key}.webp" for key in range(20)] + [p for p, _, _ in wildberries]
+    prints = {name: random.Random(name).getrandbits(64) for name in names}
+
+    chosen = make_training_set(
+        ozon, tmp_path, wildberries, excluded, ["wildberries:1"], prints, holdout=0.2
+    )
+
+    parts: dict[str, set[str]] = {}
+    for photo in chosen.photos:
+        parts.setdefault(photo.toy, set()).add(photo.part)
+    assert all(len(sides) == 1 for sides in parts.values())
+    _, held = split_products(ozon, 0.2, 0)
+    ozon_val = {
+        p.product for p in chosen.photos if p.source == "ozon" and p.part == "val"
+    }
+    assert ozon_val == {toy.key for toy in held}
+    assert chosen.photos[0].photo == "ozon/0.webp"
+
+
+def test_a_reposted_photo_keeps_its_fingerprint() -> None:
+    """Resizing and recompressing a photo keeps it the same; another photo differs."""
+    photo = Image.new("RGB", (64, 48))
+    for x, color in enumerate(palette(8)):
+        photo.paste(color, (x * 8, 0, x * 8 + 8, 48))
+    buffer = io.BytesIO()
+    photo.resize((160, 120)).save(buffer, format="JPEG", quality=60)
+    repost = Image.open(buffer)
+    other = photo.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+
+    assert same_photo(fingerprint(photo), fingerprint(repost))
+    assert not same_photo(fingerprint(photo), fingerprint(other))
+
+
+def test_a_photo_posted_for_two_products_is_dropped() -> None:
+    """A photo under two products' reviews goes; a repost of one product stays once."""
+
+    def photo(name: str, product: int) -> TrainingPhoto:
+        return TrainingPhoto(
+            photo=name,
+            source="ozon",
+            product=product,
+            toy=f"ozon:{product}",
+            part="train",
+        )
+
+    photos = [photo("a", 1), photo("b", 2), photo("c", 3), photo("d", 3), photo("e", 4)]
+    one, two, three = (random.Random(seed).getrandbits(64) for seed in range(3))
+    prints = {"a": one, "b": one, "c": two, "d": two, "e": three}
+
+    kept, dropped = drop_reposts(photos, prints)
+
+    assert [p.photo for p in kept] == ["c", "e"]
+    assert dropped == 3

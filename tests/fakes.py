@@ -11,6 +11,8 @@ from PIL import Image
 
 from asdama_test.dataset import Card, DataLayout, Review, write_jsonl
 from asdama_test.images import Box
+from asdama_test.labels import PhotoLabel
+from asdama_test.ozon import OzonLayout, OzonProduct
 from asdama_test.search import CheckFailedError
 
 
@@ -146,4 +148,42 @@ def write_dataset(
         json.dumps([{"nm_id": c.nm_id, "image_base": c.image_base} for c in cards]),
         "utf-8",
     )
+    return layout
+
+
+def write_ozon(data: Path, toys: int) -> OzonLayout:
+    """Write Ozon toys, each with a gallery photo and one labelled buyer photo."""
+    layout = OzonLayout(data)
+    skus = range(1, toys + 1)
+    write_jsonl(
+        layout.products,
+        [
+            OzonProduct(
+                sku=sku,
+                title=f"Игрушка {sku}",
+                category=("Игрушки",),
+                images=("https://ir.ozone.ru/s3/multimedia-1-a/1.jpg",),
+                listed=True,
+            )
+            for sku in skus
+        ],
+    )
+    labels = []
+    for sku, color in zip(skus, palette(toys), strict=True):
+        save_photo(layout.product_photo(sku, 1), color)
+        # Textured, so no two buyer photos share a fingerprint as flat colours do.
+        photo = layout.review_photo(f"o{sku}", 0)
+        photo.parent.mkdir(parents=True, exist_ok=True)
+        noise = np.random.default_rng(sku).integers(0, 255, (40, 60, 3), np.uint8)
+        Image.fromarray(noise).save(photo, format="WEBP")
+        labels.append(
+            PhotoLabel(
+                photo=photo.relative_to(data).as_posix(),
+                product=sku,
+                verdict="same",
+                packaged=False,
+                agreed=True,
+            )
+        )
+    write_jsonl(layout.labels, labels)
     return layout

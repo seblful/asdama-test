@@ -321,6 +321,82 @@ def split(
     console.print(table)
 
 
+@app.command("training-set")
+def training_set(
+    holdout: Annotated[
+        float, typer.Option(min=0.05, max=0.5, help="Share of toys to validate on.")
+    ] = 0.15,
+    seed: Annotated[int, typer.Option(help="Seed of the choice.")] = 0,
+) -> None:
+    """Choose the photos that train and validate, apart from all the evaluation uses.
+
+    Ozon toys and the Wildberries toys the evaluation never touches, each wholly in
+    training or in validation; saved to data/splits/training.json.
+    """
+    from asdama_test.finetune import training_products
+    from asdama_test.images import fingerprint
+    from asdama_test.training_set import (
+        evaluated_toys,
+        make_training_set,
+        wildberries_photos,
+    )
+
+    settings = configure()
+    layout = DataLayout(settings.data.dir)
+    ozon = OzonLayout(settings.data.dir)
+    cards = read_jsonl(layout.cards, Card) + read_jsonl(layout.unlisted_cards, Card)
+    reviews = read_jsonl(layout.reviews, Review)
+    evaluation = Split.load(layout.split)
+    labels = read_labels(layout.labels)
+    photos = {
+        review.review_id: [
+            path.relative_to(layout.root).as_posix()
+            for path in layout.review_photos(review)
+        ]
+        for review in reviews
+    }
+    # Only photos that could train, and those they must not repeat, are compared.
+    named = {*labels, *(q.photo for q in evaluation.queries), *evaluation.reference}
+    prints = {photo: fingerprint(load_image(layout.root / photo)) for photo in named}
+    wildberries, excluded = wildberries_photos(
+        cards, reviews, photos, labels, evaluation, prints, seed=seed
+    )
+    toys = training_products(
+        ozon, read_jsonl(ozon.products, OzonProduct), read_labels(ozon.labels)
+    )
+    for path in (path for toy in toys for path in toy.buyer):
+        prints[path.relative_to(layout.root).as_posix()] = fingerprint(load_image(path))
+    chosen = make_training_set(
+        toys,
+        layout.root,
+        wildberries,
+        excluded,
+        sorted(evaluated_toys(cards, evaluation)),
+        prints,
+        holdout=holdout,
+        seed=seed,
+    )
+    out = layout.splits / "training.json"
+    chosen.save(out)
+    table = Table("Источник", "Часть", "Игрушки", "Товары", "Фото")
+    for source in ("ozon", "wildberries"):
+        for part in ("train", "val"):
+            rows = [p for p in chosen.photos if p.source == source and p.part == part]
+            table.add_row(
+                source,
+                part,
+                str(len({p.toy for p in rows})),
+                str(len({p.product for p in rows})),
+                str(len(rows)),
+            )
+    console.print(table)
+    console.print(f"Исключены из обучения: {chosen.excluded.model_dump()}")
+    console.print(
+        f"Игрушки проверки, недоступные обучению: {len(chosen.evaluated_toys)}"
+    )
+    console.print(f"Сохранено: {out}")
+
+
 @app.command("build-index")
 def build_index() -> None:
     """Embed every gallery photo of the test base."""

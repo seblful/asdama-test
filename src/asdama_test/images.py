@@ -13,6 +13,8 @@ Box = tuple[int, int, int, int]
 SAME_TOY: Final = 0.5
 # A box this much inside another is part of it, or one of a group it frames.
 INSIDE: Final = 0.8
+# Fingerprints of one photo saved twice differ in a few bits; other photos in ~32.
+_SAME_PHOTO_BITS: Final = 6
 
 
 def area(box: Box) -> int:
@@ -87,3 +89,24 @@ def pad_to_square(image: Image.Image) -> Image.Image:
     square = Image.new("RGB", (side, side), (255, 255, 255))
     square.paste(image, ((side - image.width) // 2, (side - image.height) // 2))
     return square
+
+
+def fingerprint(image: Image.Image) -> int:
+    """Return a 64-bit fingerprint that survives resizing and recompression.
+
+    Each bit says whether a pixel of an 8 by 9 thumbnail is brighter than the one
+    to its left, so a repost of the photo keeps nearly every bit.
+    """
+    small = image.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
+    pixels = small.tobytes()
+    bits = 0
+    for row in range(8):
+        for col in range(8):
+            left, right = pixels[row * 9 + col], pixels[row * 9 + col + 1]
+            bits = bits << 1 | (right > left)
+    return bits
+
+
+def same_photo(a: int, b: int) -> bool:
+    """Tell whether two fingerprints belong to one photo."""
+    return (a ^ b).bit_count() <= _SAME_PHOTO_BITS
