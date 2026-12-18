@@ -7,7 +7,7 @@ Run it on a GPU machine from the repository root; Ultralytics is needed only her
         python scripts/train_detector.py
 
 It reads data/ozon/boxes.jsonl, the Ozon photos with their checked toy boxes split by
-toy like the embedder's fine-tuning, writes a YOLO dataset under data/detector/, and
+toy like the embedder's fine-tuning, writes a YOLO dataset under data/cache/, and
 exports the trained detector to data/models/yoloe-26s-toy.torchscript, which the
 search loads with plain PyTorch.
 """
@@ -43,7 +43,7 @@ def build_dataset(data: Path, out: Path) -> Path:
     ]
     for row in rows:
         split = row["split"]
-        source = data / "ozon" / row["photo"]
+        source = data / row["photo"]
         name = row["photo"].replace("/", "_")
         image = out / "images" / split / name
         image.parent.mkdir(parents=True, exist_ok=True)
@@ -89,8 +89,9 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--batch", type=int, default=16)
     args = parser.parse_args()
-    yaml = build_dataset(args.data, args.data / "detector")
-    runs = (args.data / "detector" / "runs").resolve()
+    dataset = args.data / "cache" / "detector-dataset"
+    yaml = build_dataset(args.data, dataset)
+    runs = (dataset / "runs").resolve()
 
     model = YOLOE(CONFIG).load(WEIGHTS)
     model.train(

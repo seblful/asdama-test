@@ -71,9 +71,18 @@ class OzonReview(Record):
 
 @dataclass(frozen=True)
 class OzonLayout:
-    """Paths of the Ozon data, a folder of its own beside the Wildberries data."""
+    """Paths of the Ozon data, a folder of its own beside the Wildberries data.
 
-    root: Path
+    Args:
+        data: The data folder; photo paths in every file are relative to it.
+    """
+
+    data: Path
+
+    @property
+    def root(self) -> Path:
+        """Return the Ozon folder."""
+        return self.data / "ozon"
 
     @property
     def export(self) -> Path:
@@ -96,22 +105,22 @@ class OzonLayout:
         return self.root / "labels.jsonl"
 
     @property
-    def media(self) -> Path:
-        """Return the folder of downloaded photos."""
-        return self.root / "media"
+    def photos(self) -> Path:
+        """Return the folder of downloaded product and review photos."""
+        return self.root / "photos"
 
     @property
     def sheets(self) -> Path:
-        """Return the folder of contact sheets for labeling."""
-        return self.root / "sheets"
+        """Return the folder of contact sheets for labeling, which can be rebuilt."""
+        return self.data / "cache" / "label-sheets"
 
     def product_photo(self, sku: int, index: int) -> Path:
         """Return a product's gallery photo; `index` starts at 1."""
-        return self.media / "products" / str(sku) / f"{index}.webp"
+        return self.photos / "products" / str(sku) / f"{index}.webp"
 
     def review_photo(self, uuid: str, index: int) -> Path:
         """Return a review's photo; `index` starts at 0."""
-        return self.media / "review_photos" / uuid / f"{index}.webp"
+        return self.photos / "reviews" / uuid / f"{index}.webp"
 
     def product_photos(self, product: OzonProduct) -> list[Path]:
         """Return the gallery photos of a product that are on disk."""
@@ -260,7 +269,7 @@ def label_sheets(layout: OzonLayout, *, rows: int = 5) -> list[LabelTile]:
             LabelTile(
                 tile=tile,
                 sheet=sheet,
-                photo=photo.relative_to(layout.root).as_posix(),
+                photo=photo.relative_to(layout.data).as_posix(),
                 sku=product.sku,
                 title=product.title,
             )

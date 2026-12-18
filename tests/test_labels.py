@@ -9,7 +9,7 @@ from asdama_test.labels import PhotoLabel, read_labels
 def test_labels_are_read_by_photo(tmp_path: Path) -> None:
     """Each label is found by the path of the photo it describes."""
     label = PhotoLabel(
-        photo="raw/media/review_photos/r1/0.webp",
+        photo="wildberries/photos/reviews/r1/0.webp",
         product=7,
         verdict="unusable",
         packaged=True,

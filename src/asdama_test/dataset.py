@@ -103,41 +103,69 @@ class Review(Record):
 class DataLayout:
     """Paths of everything under the data directory.
 
-    None of it is committed: `collect` rebuilds the dataset from the exported listing,
-    and the split, index and results are rebuilt from the dataset.
+    Each marketplace has a folder of what was collected and labelled, which cannot
+    be rebuilt without loss; `splits` says which photos train, tune and test.
+    Everything else is rebuilt by a command, and `cache` can be deleted at any time.
+    Every path stored in a file is relative to the data folder. None of it is
+    committed.
     """
 
     root: Path
 
     @property
+    def wildberries(self) -> Path:
+        """Return the Wildberries folder: the test set, never used for training."""
+        return self.root / "wildberries"
+
+    @property
     def listing(self) -> Path:
         """Return the catalog listing exported from the browser."""
-        return self.root / "raw" / "listing.json"
+        return self.wildberries / "export.json"
 
     @property
     def cards(self) -> Path:
         """Return the card metadata, one JSON object per line."""
-        return self.root / "raw" / "cards.jsonl"
+        return self.wildberries / "cards.jsonl"
 
     @property
     def unlisted_cards(self) -> Path:
         """Return the cards of reviewed variants that the listing no longer shows."""
-        return self.root / "raw" / "unlisted_cards.jsonl"
+        return self.wildberries / "unlisted_cards.jsonl"
 
     @property
     def reviews(self) -> Path:
         """Return the reviews, one JSON object per line."""
-        return self.root / "raw" / "reviews.jsonl"
+        return self.wildberries / "reviews.jsonl"
 
     @property
-    def media(self) -> Path:
-        """Return the folder of downloaded photos and raw JSON."""
-        return self.root / "raw" / "media"
+    def labels(self) -> Path:
+        """Return the checked labels of the review photos."""
+        return self.wildberries / "labels.jsonl"
+
+    @property
+    def splits(self) -> Path:
+        """Return the folder of the splits, made by commands, never edited by hand."""
+        return self.root / "splits"
 
     @property
     def split(self) -> Path:
-        """Return the sampled test base and query sets."""
-        return self.root / "split.json"
+        """Return the held-out evaluation: the test base and its query photos."""
+        return self.splits / "evaluation.json"
+
+    @property
+    def photos(self) -> Path:
+        """Return the folder of downloaded card and review photos."""
+        return self.wildberries / "photos"
+
+    @property
+    def downloads(self) -> Path:
+        """Return the folder of JSON as Wildberries sent it."""
+        return self.wildberries / "downloads"
+
+    @property
+    def ozon(self) -> Path:
+        """Return the Ozon folder: training data only."""
+        return self.root / "ozon"
 
     @property
     def index_dir(self) -> Path:
@@ -145,35 +173,35 @@ class DataLayout:
         return self.root / "index"
 
     @property
+    def models(self) -> Path:
+        """Return the folder of trained weights."""
+        return self.root / "models"
+
+    @property
     def results(self) -> Path:
         """Return the folder of evaluation reports."""
         return self.root / "results"
 
     @property
-    def labels(self) -> Path:
-        """Return the checked labels of the review photos."""
-        return self.root / "labels" / "wildberries.jsonl"
-
-    @property
-    def models(self) -> Path:
-        """Return the folder of fine-tuned weights."""
-        return self.root / "models"
+    def cache(self) -> Path:
+        """Return the folder of files that are slow to remake but safe to delete."""
+        return self.root / "cache"
 
     def card_json(self, nm_id: int) -> Path:
         """Return the cached `card.json` of a card."""
-        return self.media / "cards" / str(nm_id) / "card.json"
+        return self.downloads / "cards" / f"{nm_id}.json"
 
     def card_photo(self, nm_id: int, index: int) -> Path:
         """Return a card's gallery photo; `index` starts at 1."""
-        return self.media / "cards" / str(nm_id) / f"{index}.webp"
+        return self.photos / "cards" / str(nm_id) / f"{index}.webp"
 
     def reviews_json(self, imt_id: int) -> Path:
         """Return the cached review list of a product group."""
-        return self.media / "reviews" / f"{imt_id}.json"
+        return self.downloads / "reviews" / f"{imt_id}.json"
 
     def review_photo(self, review_id: str, index: int) -> Path:
         """Return a review's photo; `index` starts at 0, as in the review list."""
-        return self.media / "review_photos" / review_id / f"{index}.webp"
+        return self.photos / "reviews" / review_id / f"{index}.webp"
 
     def card_photos(self, card: Card) -> list[Path]:
         """Return the gallery photos of a card that are on disk."""

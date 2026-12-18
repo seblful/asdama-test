@@ -68,7 +68,7 @@ def training_products(
     buyer: dict[int, list[Path]] = {}
     for label in labels.values():
         if label.verdict == "same" and label.product in by_sku:
-            buyer.setdefault(label.product, []).append(layout.root / label.photo)
+            buyer.setdefault(label.product, []).append(layout.data / label.photo)
     toys = []
     for group in titles.values():
         photos = [photo for product in group for photo in buyer.get(product.sku, [])]

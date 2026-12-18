@@ -249,13 +249,13 @@ def test_train_clarity_learns_from_labelled_ozon_photos(
     layout: DataLayout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Grey parcels and colourful toys teach a probe, saved where the settings say."""
-    ozon = layout.root / "ozon"
+    ozon = layout.ozon
     greys = [("unusable", (118 + i, 120 + i, 122 + i)) for i in range(10)]
     toys = [("same", color) for color in palette(20)]
     rows = []
     for i, (verdict, color) in enumerate([*greys, *toys]):
-        photo = f"media/review_photos/u{i}/0.webp"
-        save_photo(ozon / photo, color)
+        photo = f"ozon/photos/reviews/u{i}/0.webp"
+        save_photo(layout.root / photo, color)
         rows.append(
             {
                 "photo": photo,

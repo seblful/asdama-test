@@ -11,6 +11,7 @@ from asdama_test.dataset import (
     read_jsonl,
     write_jsonl,
 )
+from asdama_test.ozon import OzonLayout
 from tests.fakes import make_card, save_photo
 
 CARD_JSON = {
@@ -80,6 +81,28 @@ def test_listing_drops_repeated_cards(tmp_path: Path) -> None:
     path.write_text(json.dumps([item, item, {"nm_id": 2, "image_base": "https://b/2"}]))
 
     assert [item.nm_id for item in load_listing(path)] == [1, 2]
+
+
+def test_each_marketplace_keeps_its_data_in_its_own_folder(tmp_path: Path) -> None:
+    """Each marketplace's data stays in its folder; splits and cache stand apart."""
+    layout = DataLayout(tmp_path)
+    wildberries = [
+        layout.listing,
+        layout.cards,
+        layout.unlisted_cards,
+        layout.reviews,
+        layout.labels,
+        layout.card_json(1),
+        layout.card_photo(1, 1),
+        layout.reviews_json(2),
+        layout.review_photo("r", 0),
+    ]
+    ozon = OzonLayout(tmp_path)
+
+    assert all(path.is_relative_to(layout.wildberries) for path in wildberries)
+    assert ozon.review_photo("u", 0).is_relative_to(layout.ozon)
+    assert ozon.sheets.is_relative_to(layout.cache)
+    assert layout.split.is_relative_to(layout.splits)
 
 
 def test_layout_lists_only_photos_on_disk(tmp_path: Path) -> None:

@@ -61,6 +61,7 @@ class Split(BaseModel):
     def save(self, path: Path) -> None:
         """Write the split as JSON."""
         text = self.model_dump_json(indent=1) + "\n"
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
 
     @classmethod

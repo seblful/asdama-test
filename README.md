@@ -62,9 +62,20 @@ bun run --cwd web dev           # демо — http://localhost:5173
 
 ### Данные
 
-Данные в репозиторий не входят: `data/` в `.gitignore`, и каждый шаг ниже воспроизводит их заново.
+Данные в репозиторий не входят: `data/` в `.gitignore`, и каждый шаг ниже воспроизводит их заново. У каждой площадки своя папка с тем, что собрано и размечено; что учит, что настраивает пороги и что проверяет, записано отдельно в `splits/`. Все пути в файлах отсчитываются от `data/`.
 
-1. **Список карточек.** Каталог и поиск Wildberries закрыты антибот-защитой, поэтому список берётся из самой страницы каталога: [`scripts/export_listing.js`](scripts/export_listing.js) прокручивает [страницу ASDAMA](https://www.wildberries.ru/catalog/zdorove/ozdorovlenie/tags/asdama) в браузере и сохраняет артикулы в `data/raw/listing.json`. Получилось 559 карточек.
+```text
+data/
+  wildberries/  карточки, отзывы, фото и их разметка (labels.jsonl)
+  ozon/         товары, отзывы, фото, разметка и рамки игрушек (boxes.jsonl) — только обучение
+  splits/       evaluation.json — тестовая база и фото для подбора порогов и проверки
+  index/        индекс тестовой базы (build-index)
+  models/       обученные веса и журналы их обучения
+  results/      отчёты evaluate; experiments/ — прогоны из таблиц ниже
+  cache/        можно удалить: ответы Gemini, найденные рамки, листы разметки
+```
+
+1. **Список карточек.** Каталог и поиск Wildberries закрыты антибот-защитой, поэтому список берётся из самой страницы каталога: [`scripts/export_listing.js`](scripts/export_listing.js) прокручивает [страницу ASDAMA](https://www.wildberries.ru/catalog/zdorove/ozdorovlenie/tags/asdama) в браузере и сохраняет артикулы в `data/wildberries/export.json`. Получилось 559 карточек.
 1. **`collect`** скачивает со статического CDN Wildberries (те же файлы, что грузит сам сайт): `card.json` каждой карточки, все фото галереи, отзывы всех товарных групп и фото из отзывов. Отзывы упоминают ещё 300 вариантов, которых в списке уже нет; их карточки тоже скачиваются. Итог: 559 + 300 карточек, 4653 отзыва, 1917 фото покупателей. Загрузка возобновляется с места остановки.
 1. **Метка из отзыва.** Отзывы общие для всей товарной группы (до 30 карточек), но в каждом отзыве записан артикул, который получил покупатель, — так каждое фото из отзыва помечено своей карточкой.
 1. **Ozon — только для обучения.** [`scripts/export_ozon.js`](scripts/export_ozon.js) выгружает из браузера товары [магазина ASDAMA на Ozon](https://ozon.by/seller/asdama/) и их отзывы, `collect-ozon` скачивает фото: 943 игрушки, 640 фото покупателей. Ozon не участвует ни в тестовой базе, ни в проверке.
@@ -180,19 +191,19 @@ Base лучше находит игрушки в толпе, но хуже от�
 
 ```bash
 uv sync
-uv run asdama-test collect       # скачать карточки, отзывы и фото по data/raw/listing.json
+uv run asdama-test collect       # скачать карточки, отзывы и фото по data/wildberries/export.json
 uv run asdama-test collect-ozon  # фото Ozon по выгрузке scripts/export_ozon.js
 uv run asdama-test finetune      # дообучить so400m на Ozon (data/models/), нужен GPU с 6 ГБ
 # дообучить детектор: scripts/train_detector.py (команда — в начале файла, нужен Ultralytics)
 uv run asdama-test train-clarity # научить отличать нечитаемые фото, по разметке Ozon (data/models/clarity.json)
-uv run asdama-test split         # выбрать тестовую базу и запросы (data/split.json)
+uv run asdama-test split         # выбрать тестовую базу и запросы (data/splits/evaluation.json)
 uv run asdama-test build-index   # закодировать фото базы
 uv run asdama-test evaluate      # подобрать пороги и проверить (data/results/evaluation.json, .csv)
 uv run asdama-test search photo.jpg --show
 uv run asdama-test cross-validate --seeds 5   # повторить проверку на пяти случайных разбиениях
 ```
 
-Проверке Gemini нужен ключ [Google AI Studio](https://aistudio.google.com/apikey) в `GEMINI_API_KEY` (или `ASDAMA_TEST_CHECK__API_KEY`); удобно положить его в `.env`, который не попадает в git, и запускать с `uv run --env-file .env …`. Без ключа программа предупреждает в логе и отвечает по одному поиску. Если Gemini недоступен напрямую, запросы к нему идут через прокси из `ASDAMA_TEST_CHECK__PROXY` (только Gemini), а без него — из `HTTPS_PROXY`; одного `HTTP_PROXY` мало, потому что Gemini отвечает по HTTPS. Бесплатный ключ пропускает около шести проверок в минуту: в демо это незаметно, а `evaluate` ждёт своей очереди и запоминает ответы в `data/results/checks.jsonl`, так что повторный запуск не спрашивает Gemini заново.
+Проверке Gemini нужен ключ [Google AI Studio](https://aistudio.google.com/apikey) в `GEMINI_API_KEY` (или `ASDAMA_TEST_CHECK__API_KEY`); удобно положить его в `.env`, который не попадает в git, и запускать с `uv run --env-file .env …`. Без ключа программа предупреждает в логе и отвечает по одному поиску. Если Gemini недоступен напрямую, запросы к нему идут через прокси из `ASDAMA_TEST_CHECK__PROXY` (только Gemini), а без него — из `HTTPS_PROXY`; одного `HTTP_PROXY` мало, потому что Gemini отвечает по HTTPS. Бесплатный ключ пропускает около шести проверок в минуту: в демо это незаметно, а `evaluate` ждёт своей очереди и запоминает ответы в `data/cache/gemini-checks.jsonl`, так что повторный запуск не спрашивает Gemini заново.
 
 Без дообученных весов поиск работает на исходной so400m — тогда пороги нужно подобрать заново через `evaluate`. `search` печатает название, артикул, ссылку и путь к фото карточки для каждой найденной игрушки, а `--show` открывает фото запроса рядом с найденными карточками. На RTX 3050 Ti `build-index` идёт около 8 минут, `evaluate` — около 3; `search` загружает модели около 15 секунд, затем отвечает примерно за секунду на фото. Устройство выбирается само (`ASDAMA_TEST_MODEL__DEVICE=auto`).
 

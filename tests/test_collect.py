@@ -128,4 +128,4 @@ def test_collect_counts_files_that_never_arrive(layout: DataLayout) -> None:
 
     assert stats.failed_downloads == 1
     assert stats.card_photos == 5
-    assert not list(layout.media.rglob("*.part"))
+    assert not list(layout.wildberries.rglob("*.part"))

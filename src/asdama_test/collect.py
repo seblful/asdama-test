@@ -1,7 +1,7 @@
 """Download the raw dataset from Wildberries' static CDN.
 
 Every file is cached on disk and skipped when present, so an interrupted run resumes
-where it stopped. Delete `data/raw/media` to refresh everything.
+where it stopped. Delete `photos` and `downloads` in data/wildberries to refresh it.
 """
 
 import asyncio

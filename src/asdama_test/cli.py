@@ -141,7 +141,7 @@ def collect() -> None:
 def collect_ozon() -> None:
     """Download the photos of the Ozon toys that scripts/export_ozon.js exported."""
     settings = configure()
-    layout = OzonLayout(settings.data.dir / "ozon")
+    layout = OzonLayout(settings.data.dir)
     stats = asyncio.run(
         collect_ozon_photos(layout, concurrency=settings.data.concurrency)
     )
@@ -154,7 +154,7 @@ def make_label_sheets(
 ) -> None:
     """Lay each Ozon buyer photo next to its product's photos, for labeling."""
     settings = configure()
-    layout = OzonLayout(settings.data.dir / "ozon")
+    layout = OzonLayout(settings.data.dir)
     tiles = label_sheets(layout, rows=rows)
     console.print(f"{len(tiles)} фото на {len({t.sheet for t in tiles})} листах")
 
@@ -180,15 +180,16 @@ def finetune(
     from asdama_test.finetune import finetune as train
 
     settings = configure()
-    ozon = OzonLayout(settings.data.dir / "ozon")
+    ozon = OzonLayout(settings.data.dir)
     toys = training_products(
         ozon, read_jsonl(ozon.products, OzonProduct), read_labels(ozon.labels)
     )
-    models = DataLayout(settings.data.dir).models
+    layout = DataLayout(settings.data.dir)
     detector = Path(settings.model.detector).stem or "none"
-    boxes = _ozon_boxes(settings, ozon, toys, models / f"ozon-boxes-{detector}.json")
+    cache = layout.cache / f"ozon-boxes-{detector}.json"
+    boxes = _ozon_boxes(settings, ozon, toys, cache)
     model = settings.model
-    out = models / f"{model.embedder.split('/')[-1]}-ozon-b{blocks}.safetensors"
+    out = layout.models / f"{model.embedder.split('/')[-1]}-ozon-b{blocks}.safetensors"
     options = TuneOptions(epochs, batch, lr, holdout, seed)
     tuner = TowerTuner(model.embedder, blocks, model.device)
     result = train(tuner, toys, boxes, options, out)
@@ -216,13 +217,13 @@ def train_clarity() -> None:
     if not settings.model.clarity:
         console.print("[red]ASDAMA_TEST_MODEL__CLARITY пуст: некуда сохранить[/]")
         raise typer.Exit(1)
-    ozon = OzonLayout(settings.data.dir / "ozon")
+    ozon = OzonLayout(settings.data.dir)
     labels = read_labels(ozon.labels)
     photos = sorted(labels)
     embedder = _encoder(settings).embedder
     vectors = np.concatenate(
         [
-            embedder.embed([load_image(ozon.root / photo) for photo in batch])
+            embedder.embed([load_image(ozon.data / photo) for photo in batch])
             for batch in (
                 photos[start : start + _PROBE_BATCH]
                 for start in range(0, len(photos), _PROBE_BATCH)
@@ -263,13 +264,13 @@ def _ozon_boxes(
         json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
     )
     missing = [
-        path for path in paths if path.relative_to(ozon.root).as_posix() not in known
+        path for path in paths if path.relative_to(ozon.data).as_posix() not in known
     ]
     detector = detector_from_settings(settings.model) if missing else None
     if detector is not None:
         found = detect_boxes(missing, detector)
         known |= {
-            path.relative_to(ozon.root).as_posix(): [list(box) for box in boxes]
+            path.relative_to(ozon.data).as_posix(): [list(box) for box in boxes]
             for path, boxes in found.items()
         }
         del detector
@@ -277,7 +278,7 @@ def _ozon_boxes(
         cache.write_text(json.dumps(known), encoding="utf-8")
     return {
         path: [
-            _box(box) for box in known.get(path.relative_to(ozon.root).as_posix(), [])
+            _box(box) for box in known.get(path.relative_to(ozon.data).as_posix(), [])
         ]
         for path in paths
     }
@@ -592,8 +593,8 @@ def _searcher(settings: Settings, *, remember: bool = False) -> Searcher:
 
     Args:
         settings: What to load.
-        remember: Keep the checker's answers in `data/results/checks.jsonl`, so a
-            rerun of an evaluation asks Gemini nothing twice.
+        remember: Keep the checker's answers in `data/cache/gemini-checks.jsonl`, so
+            a rerun of an evaluation asks Gemini nothing twice.
     """
     layout = DataLayout(settings.data.dir)
     index = CatalogIndex.load(layout.index_dir)
@@ -616,7 +617,7 @@ def _checker(
     checker = checker_from_settings(settings.check, layout, cards, timeout=timeout)
     if checker is None or not remember:
         return checker
-    return CachedChecker(checker, layout.results / "checks.jsonl")
+    return CachedChecker(checker, layout.cache / "gemini-checks.jsonl")
 
 
 def _report_table(reports: Mapping[str, Report]) -> Table:

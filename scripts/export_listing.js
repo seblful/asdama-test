@@ -4,7 +4,7 @@
 // from the page itself. Open
 // https://www.wildberries.ru/catalog/zdorove/ozdorovlenie/tags/asdama, paste this
 // into the DevTools console and wait: it scrolls until no new cards load, then
-// downloads listing.json. Save it as data/raw/listing.json and run
+// downloads listing.json. Save it as data/wildberries/export.json and run
 // `uv run asdama-test collect`.
 //
 // Past the brand's own cards the tag page fills up with unrelated products, so only

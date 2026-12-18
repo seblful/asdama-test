@@ -57,6 +57,7 @@ def review(uuid: str, sku: int, photos: int = 1) -> dict[str, object]:
 def layout(tmp_path: Path) -> OzonLayout:
     """An Ozon folder holding an export of two toys, a shirt and their reviews."""
     layout = OzonLayout(tmp_path)
+    layout.root.mkdir()
     export = {
         "products": [product(2, TOY), product(1, TOY, images=1), product(3, SHIRT)],
         "reviews": [
@@ -141,6 +142,6 @@ def test_label_sheets_number_every_photo_with_a_product(tmp_path: Path) -> None:
         (1, "001.jpg", 1),
         (2, "002.jpg", 1),
     ]
-    assert tiles[0].photo == "media/review_photos/r1/0.webp"
+    assert tiles[0].photo == "ozon/photos/reviews/r1/0.webp"
     assert (layout.sheets / "002.jpg").exists()
     assert (layout.sheets / "tiles.jsonl").exists()
