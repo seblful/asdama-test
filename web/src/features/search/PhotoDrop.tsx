@@ -21,9 +21,12 @@ export function PhotoDrop({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [rejected, setRejected] = useState(false);
 
   function take(files: FileList | null) {
     const image = firstImage(files);
+    // A file that is not a photo is told off, not silently ignored.
+    setRejected(image === undefined && (files?.length ?? 0) > 0);
     if (image) {
       onFile(image);
     }
@@ -102,6 +105,11 @@ export function PhotoDrop({
           event.target.value = "";
         }}
       />
+      {rejected ? (
+        <p role="alert" className="mt-3 text-sm text-critical">
+          Это не фото: выберите изображение — JPG, PNG или WEBP.
+        </p>
+      ) : null}
       {dragging ? (
         <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-3xl border-2 border-dashed border-zinc-900 bg-white/85 text-lg font-medium backdrop-blur-sm">
           Отпустите, чтобы найти

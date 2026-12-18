@@ -29,6 +29,18 @@ test("a dropped photo is handed over, a dropped text file is not", () => {
   expect(screen.queryByText("Отпустите, чтобы найти")).toBeNull();
 });
 
+test("a file that is not a photo is told off until a photo comes", () => {
+  render(<PhotoDrop onFile={vi.fn()} />);
+  const target = screen.getByRole("region", { name: "Фото для поиска" });
+  const text = new File(["x"], "notes.txt", { type: "text/plain" });
+
+  fireEvent.drop(target, { dataTransfer: { files: [text] } });
+  expect(screen.getByRole("alert").textContent).toMatch(/Это не фото/);
+
+  fireEvent.drop(target, { dataTransfer: { files: [PHOTO] } });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("around a photo it offers to choose another", () => {
   render(
     <PhotoDrop onFile={vi.fn()} caption="toy.png">
