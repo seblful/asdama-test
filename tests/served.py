@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from asdama_test.app import create_app
 from asdama_test.context import load_context
-from asdama_test.settings import DataSettings, MatchSettings, Settings
+from asdama_test.settings import DataSettings, MatchSettings, ModelSettings, Settings
 from asdama_test.vision import PhotoEncoder
 from tests.fakes import ColorEmbedder, HalvesDetector
 
@@ -17,7 +17,10 @@ def fake_encoder() -> PhotoEncoder:
 
 
 def serve(
-    root: Path, accept: float | None = None, margin: float | None = None
+    root: Path,
+    accept: float | None = None,
+    margin: float | None = None,
+    probe: Path | None = None,
 ) -> TestClient:
     """Return a client of the app over the data in `root`; enter it to start the app.
 
@@ -25,11 +28,13 @@ def serve(
         root: The data directory, taken through split, build-index and evaluate.
         accept: The accept threshold, if not the default.
         margin: The margin threshold, if not the default.
+        probe: The clarity probe to load; none by default, whatever the host has.
     """
     defaults = MatchSettings()
     match = MatchSettings(
         accept=defaults.accept if accept is None else accept,
         margin=defaults.margin if margin is None else margin,
     )
-    settings = Settings(data=DataSettings(dir=root), match=match)
+    model = ModelSettings(clarity=str(probe) if probe else "")
+    settings = Settings(data=DataSettings(dir=root), model=model, match=match)
     return TestClient(create_app(load_context(settings, fake_encoder())))

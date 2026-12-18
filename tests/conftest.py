@@ -45,6 +45,8 @@ def evaluated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DataLayout:
     colors = dict(zip(range(1, 13), palette(12), strict=True))
     layout = write_dataset(tmp_path / "data", cards, reviews, colors)
     monkeypatch.setenv("ASDAMA_TEST_DATA__DIR", str(layout.root))
+    # The host's trained probe reads another model's vectors; the fake needs none.
+    monkeypatch.setenv("ASDAMA_TEST_MODEL__CLARITY", "")
     monkeypatch.setattr(
         cli, "_encoder", lambda _settings: PhotoEncoder(ColorEmbedder(), None)
     )

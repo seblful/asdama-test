@@ -82,6 +82,7 @@ export const PhotoVerdict = {
   found: 'found',
   ambiguous: 'ambiguous',
   not_found: 'not_found',
+  unclear: 'unclear',
   no_toy: 'no_toy',
 } as const;
 
@@ -183,8 +184,12 @@ export interface EdgeSummary {
   no_toy_quiet: number;
   /** Share of them reported as no toy */
   no_toy_flagged: number;
+  /** Share of them reported as a toy that cannot be made out */
+  no_toy_unclear: number;
   /** Share of labelled photos of a toy wrongly reported as no toy */
   toy_flagged: number;
+  /** Share of labelled photos of a toy reported as hard to make out */
+  toy_unclear: number;
 }
 
 /**

@@ -109,6 +109,18 @@ test("several toys of the base get a numbered card each", () => {
   expect(screen.getByText(/На фото 3 игрушки/)).toBeDefined();
 });
 
+test("a toy too murky to make out asks for another photo", () => {
+  const answer = makeAnswer({ verdict: "unclear", matches: [] });
+
+  render(<AnswerPanel pending={false} answer={answer} />);
+
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+    "Игрушку не рассмотреть",
+  );
+  expect(screen.getByText(/без упаковки и крупнее/)).toBeDefined();
+  expect(screen.queryAllByRole("article")).toHaveLength(0);
+});
+
 test("a photo without a toy says so and shows no card", () => {
   const answer = makeAnswer({
     verdict: "no_toy",

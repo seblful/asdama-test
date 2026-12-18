@@ -24,19 +24,26 @@ export const VERDICTS: Record<
     rule: "Если подходящей карточки нет, так и сообщает.",
     tone: "neutral",
   },
+  unclear: {
+    title: "Игрушку не рассмотреть",
+    hint: "Она в упаковке, далеко или кадр нечёткий. Сфотографируйте игрушку без упаковки и крупнее.",
+    rule: "Если игрушка в пакете, в коробке или кадр размыт, просит переснять.",
+    tone: "warning",
+  },
   no_toy: {
     title: "Игрушек на фото не найдено",
     hint: "Детектор не увидел на фото игрушку, и всё фото не похоже ни на одну карточку.",
-    rule: "Если на фото нет игрушки — коробка, пакет, размытый кадр, — говорит об этом.",
+    rule: "Если на фото нет игрушки, говорит об этом.",
     tone: "neutral",
   },
 };
 
-/** The verdicts in the order the task lists them, then the one it leaves implicit. */
+/** The verdicts in the order the task lists them, then the ones it leaves implicit. */
 export const VERDICT_ORDER: readonly PhotoVerdict[] = [
   "found",
   "ambiguous",
   "not_found",
+  "unclear",
   "no_toy",
 ];
 

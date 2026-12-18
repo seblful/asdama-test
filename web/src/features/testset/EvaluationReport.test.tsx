@@ -53,7 +53,9 @@ test("shows how the hard photos went when they were labelled", async () => {
         no_toy: 27,
         no_toy_quiet: 0.81,
         no_toy_flagged: 0.3,
+        no_toy_unclear: 0.46,
         toy_flagged: 0.01,
+        toy_unclear: 0.02,
       },
     }),
     "GET /api/testset": PHOTOS,
@@ -65,6 +67,7 @@ test("shows how the hard photos went when they were labelled", async () => {
   expect(screen.getByText("65%")).toBeDefined();
   expect(screen.getByText("95%")).toBeDefined();
   expect(screen.getByText("81%")).toBeDefined();
+  expect(screen.getByText(/на 46% из них сказано/)).toBeDefined();
 });
 
 test("picking an outcome shows only its photos, each linking to its search", async () => {

@@ -39,8 +39,14 @@ class EdgeSummary(BaseModel):
     no_toy: int = Field(description="Photos with no toy to recognise")
     no_toy_quiet: float = Field(description="Share of them shown no card at all")
     no_toy_flagged: float = Field(description="Share of them reported as no toy")
+    no_toy_unclear: float = Field(
+        description="Share of them reported as a toy that cannot be made out"
+    )
     toy_flagged: float = Field(
         description="Share of labelled photos of a toy wrongly reported as no toy"
+    )
+    toy_unclear: float = Field(
+        description="Share of labelled photos of a toy reported as hard to make out"
     )
 
 
