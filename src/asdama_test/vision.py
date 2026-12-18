@@ -7,6 +7,7 @@ photos the detector misreads, and a card scores its best-matching view.
 """
 
 import json
+import warnings
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -168,7 +169,11 @@ class ToyFinder:
         size: int = 640,
     ) -> None:
         self._device = resolve_device(device)
-        self._model = torch.jit.load(str(path), map_location=self._device).eval()
+        with warnings.catch_warnings():
+            # Torch advises torch.export over TorchScript on Python 3.14, but YOLOE-26
+            # exports only to TorchScript, which loads and runs fine.
+            warnings.filterwarnings("ignore", ".*torch.jit.load", FutureWarning)
+            self._model = torch.jit.load(str(path), map_location=self._device).eval()
         self._threshold = threshold
         self._max_crops = max_crops
         self._size = size

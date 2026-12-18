@@ -9,6 +9,9 @@ from PIL import Image
 from asdama_test.settings import ModelSettings
 from asdama_test.vision import ToyFinder, detector_from_settings, letterbox
 
+# The fake detector is scripted the way Ultralytics exports the real one.
+pytestmark = pytest.mark.filterwarnings("ignore:.*torch.jit.script:FutureWarning")
+
 
 class FixedDetections(torch.nn.Module):
     """Answer every photo with the same detections, as the exported detector would."""
