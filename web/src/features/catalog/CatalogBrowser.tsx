@@ -82,7 +82,7 @@ export function CatalogBrowser() {
             ))
           : shown.map((card) => (
               <li key={card.nm_id} className="flex">
-                <ProductCard card={card} layout="tile" />
+                <ProductCard card={card} />
               </li>
             ))}
       </ul>

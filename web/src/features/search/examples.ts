@@ -46,7 +46,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     title: "Не гадает",
-    text: "Игрушку на фото не узнать — карточку не показывает",
+    text: "Игрушку не рассмотреть — просит переснять, а не гадает",
     fits: (photo) => photo.scene === "no_toy" && photo.outcome === "rejected",
   },
 ];

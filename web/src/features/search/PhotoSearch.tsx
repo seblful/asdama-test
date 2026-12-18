@@ -3,11 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ReviewPhoto } from "../../api/client";
 import { checkQuery, reviewPhotosQuery } from "../testset/queries";
 import { ReviewPhotoPicker } from "../testset/ReviewPhotoPicker";
-import { AnswerPanel } from "./AnswerPanel";
+import { Comparison, type Subject } from "./Comparison";
 import { ExamplePhotos } from "./ExamplePhotos";
-import { toyMarks } from "./marks";
-import { PhotoDrop } from "./PhotoDrop";
-import { QueryPhoto } from "./QueryPhoto";
 import { searchUpload } from "./queries";
 import { TruthCheck } from "./TruthCheck";
 import { usePastedImage } from "./usePastedImage";
@@ -66,15 +63,20 @@ export function PhotoSearch({
   const review = reviewing
     ? (check.data?.photo ?? photos.data?.find((photo) => photo.id === photoId))
     : undefined;
-  let subject: { src: string; alt: string; caption: string } | undefined;
+  let subject: Subject | undefined;
   if (review) {
     subject = {
       src: review.image_url,
       alt: "Фото покупателя из отзыва",
-      caption: "Фото покупателя из отзыва на Wildberries",
+      label: "Фото покупателя",
     };
   } else if (!reviewing && upload) {
-    subject = { src: upload.url, alt: "Ваше фото", caption: upload.file.name };
+    subject = {
+      src: upload.url,
+      alt: "Ваше фото",
+      label: "Ваше фото",
+      caption: upload.file.name,
+    };
   }
   const answer = reviewing ? check.data?.answer : uploadSearch.data;
   const pending = reviewing ? check.isFetching : uploadSearch.isPending;
@@ -87,38 +89,23 @@ export function PhotoSearch({
   }
 
   return (
-    <div className="space-y-16">
-      <div
-        ref={top}
-        className="grid scroll-mt-24 gap-6 lg:grid-cols-12 lg:items-start"
-      >
-        <div className="lg:col-span-5">
-          <PhotoDrop onFile={searchFile} caption={subject?.caption}>
-            {subject ? (
-              <QueryPhoto
-                key={subject.src}
-                src={subject.src}
-                alt={subject.alt}
-                marks={pending || !answer ? [] : toyMarks(answer)}
-                scanning={pending}
-              />
-            ) : null}
-          </PhotoDrop>
-        </div>
-        <div className="space-y-4 lg:col-span-7">
-          <AnswerPanel
-            answer={answer}
-            pending={pending}
-            error={error}
-            onRetry={retry}
-            idle={
-              <ExamplePhotos photos={photos.data} onSelect={searchReview} />
-            }
-          />
-          {reviewing && check.data && !pending ? (
-            <TruthCheck checked={check.data} />
-          ) : null}
-        </div>
+    <div className="space-y-14">
+      <div ref={top} className="scroll-mt-24 space-y-8">
+        <Comparison
+          key={subject?.src ?? "idle"}
+          subject={subject}
+          answer={answer}
+          pending={pending}
+          error={error}
+          onRetry={retry}
+          onFile={searchFile}
+        />
+        {reviewing && check.data && !pending ? (
+          <TruthCheck checked={check.data} />
+        ) : null}
+        {!reviewing && !upload ? (
+          <ExamplePhotos photos={photos.data} onSelect={searchReview} />
+        ) : null}
       </div>
       <ReviewPhotoPicker
         photos={photos.data}
