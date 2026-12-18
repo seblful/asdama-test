@@ -1,6 +1,7 @@
 """Tests for fine-tuning the image tower on labelled Ozon buyer photos."""
 
 import json
+import random
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +13,7 @@ from asdama_test.finetune import (
     TowerTuner,
     TuneOptions,
     TuneReport,
+    augment,
     contrastive_loss,
     finetune,
     save_adapter,
@@ -123,4 +125,90 @@ def test_finetune_trains_validates_and_saves(tiny_model: Path, tmp_path: Path) -
     assert out.exists()
     meta = json.loads(out.with_suffix(".json").read_text())
     assert meta["best_epoch"] == report.best_epoch
-    assert meta["products"] == {"train_ozon": 4, "val_ozon": 1, "val_wildberries": 1}
+    assert meta["products"] == {
+        "train_ozon": 4,
+        "val_ozon": 1,
+        "val_wildberries": 1,
+        "negatives": 0,
+    }
+
+
+def test_finetune_adds_wrong_answers_and_skips_crowd_crops(
+    tiny_model: Path, tmp_path: Path
+) -> None:
+    """Unshown toys join the run, and a crowd photo trains on its whole view only."""
+    toys = []
+    for key, color in enumerate(palette(5)):
+        buyer = photo(tmp_path / f"buyer{key}.webp", color)
+        gallery = photo(tmp_path / f"gallery{key}.webp", color)
+        toys.append(TrainingProduct(key, (buyer,), (gallery,)))
+    unshown = [
+        (photo(tmp_path / f"unshown{i}.webp", (i * 40, 9, 9)),) for i in range(3)
+    ]
+    crowd = toys[0].buyer[0]
+    boxes = {crowd: [(0, 0, 10, 10)]}
+    out = tmp_path / "tiny.safetensors"
+    options = TuneOptions(epochs=1, batch=3, lr=1e-3, negatives=2, augment=False)
+
+    report = finetune(
+        TowerTuner(str(tiny_model), 1, "cpu"),
+        toys[:4],
+        toys[4:],
+        boxes,
+        options,
+        out,
+        negatives=unshown,
+        crowded={crowd},
+    )
+
+    assert report.products["negatives"] == 3
+    assert np.isfinite(report.epochs[0]["loss"])
+    assert boxes == {crowd: [(0, 0, 10, 10)]}
+
+
+def test_augmented_run_trains(tiny_model: Path, tmp_path: Path) -> None:
+    """With augmentation the buyer views pass the frozen blocks at every step."""
+    toys = [
+        TrainingProduct(
+            key,
+            (photo(tmp_path / f"b{key}.webp", color),),
+            (photo(tmp_path / f"g{key}.webp", color),),
+        )
+        for key, color in enumerate(palette(4))
+    ]
+    options = TuneOptions(epochs=1, batch=3, lr=1e-3, augment=True)
+
+    report = finetune(
+        TowerTuner(str(tiny_model), 1, "cpu"),
+        toys[:3],
+        toys[3:],
+        {},
+        options,
+        tmp_path / "tiny.safetensors",
+    )
+
+    assert np.isfinite(report.epochs[0]["loss"])
+
+
+def test_wrong_answers_raise_the_loss() -> None:
+    """A wrong answer close to a buyer photo makes matching it harder."""
+    rows = torch.nn.functional.normalize(torch.eye(3) + 0.01, dim=-1)
+    near = rows[:1] * 0.99 + 0.01
+
+    assert contrastive_loss(rows, rows, near) > contrastive_loss(rows, rows)
+    assert contrastive_loss(rows, rows, None) == contrastive_loss(rows, rows)
+
+
+def test_augmentation_keeps_the_colour() -> None:
+    """Augmented views vary, but a red toy stays red."""
+    image = Image.new("RGB", (64, 64), (255, 255, 255))
+    image.paste((200, 30, 30), (16, 16, 48, 48))
+    rng = random.Random(0)
+
+    views_seen = [augment(image, rng) for _ in range(8)]
+
+    assert len({view.size for view in views_seen}) > 1
+    for view in views_seen:
+        red, green, blue = np.asarray(view, dtype=float).reshape(-1, 3).min(axis=0)
+        assert red > green
+        assert red > blue

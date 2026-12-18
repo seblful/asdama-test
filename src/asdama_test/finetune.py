@@ -4,22 +4,24 @@ The photos come from the training set (`training_set`): labelled Ozon photos and
 Wildberries photos of the toys the evaluation never uses, so the Wildberries test
 stays honest. A buyer photo and a gallery photo of the product it shows make a
 positive pair, the other products of the batch the negatives (a symmetric InfoNCE
-loss). Only the last blocks of the tower and its pooling head learn: they fit a 6 GB
-GPU, and with a few hundred photos the frozen blocks keep what pretraining knows.
+loss), joined by gallery photos of toys no buyer photo shows. Only the last blocks
+of the tower and its pooling head learn: they fit a 6 GB GPU, and with a few hundred
+photos the frozen blocks keep what pretraining knows.
 """
 
+import io
 import json
 import math
 import random
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageFilter
 from safetensors.torch import save_file
 from torch.utils.checkpoint import checkpoint
 from transformers import AutoImageProcessor, AutoModel
@@ -146,13 +148,48 @@ def _layer_output(output: torch.Tensor | tuple[torch.Tensor, ...]) -> torch.Tens
     return output[0] if isinstance(output, tuple) else output
 
 
-def contrastive_loss(buyer: torch.Tensor, gallery: torch.Tensor) -> torch.Tensor:
-    """Return the symmetric InfoNCE loss of matching rows of two batches."""
-    logits = buyer @ gallery.T / _TEMPERATURE
+def contrastive_loss(
+    buyer: torch.Tensor, gallery: torch.Tensor, negatives: torch.Tensor | None = None
+) -> torch.Tensor:
+    """Return the symmetric InfoNCE loss of matching rows of two batches.
+
+    `negatives` are gallery rows that match no buyer photo; they only add wrong
+    answers to the buyer-to-gallery direction.
+    """
+    columns = gallery if negatives is None else torch.cat([gallery, negatives])
+    logits = buyer @ columns.T / _TEMPERATURE
     targets = torch.arange(len(buyer), device=buyer.device)
     forward = torch.nn.functional.cross_entropy(logits, targets)
-    backward = torch.nn.functional.cross_entropy(logits.T, targets)
+    backward = torch.nn.functional.cross_entropy(logits[:, : len(gallery)].T, targets)
     return (forward + backward) / 2
+
+
+def augment(image: Image.Image, rng: random.Random) -> Image.Image:
+    """Return the view as another buyer's phone might have taken it.
+
+    A crop, a tilt, blur, compression and other light; never hue or saturation,
+    since many toys differ only in colour.
+    """
+    width, height = image.size
+    scale = rng.uniform(0.6, 1.0)
+    ratio = math.exp(rng.uniform(math.log(3 / 4), math.log(4 / 3)))
+    crop_w = max(1, min(width, round(width * math.sqrt(scale * ratio))))
+    crop_h = max(1, min(height, round(height * math.sqrt(scale / ratio))))
+    x = rng.randint(0, width - crop_w)
+    y = rng.randint(0, height - crop_h)
+    image = image.crop((x, y, x + crop_w, y + crop_h)).convert("RGB")
+    image = image.rotate(
+        rng.uniform(-10, 10), Image.Resampling.BILINEAR, fillcolor=(255, 255, 255)
+    )
+    if rng.random() < 0.3:
+        image = image.filter(ImageFilter.GaussianBlur(rng.uniform(0.5, 1.5)))
+    image = ImageEnhance.Brightness(image).enhance(rng.uniform(0.8, 1.2))
+    image = ImageEnhance.Contrast(image).enhance(rng.uniform(0.8, 1.2))
+    if rng.random() < 0.5:
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=rng.randint(30, 90))
+        image = Image.open(buffer).convert("RGB")
+    return image
 
 
 @dataclass(frozen=True)
@@ -164,12 +201,18 @@ class TuneOptions:
         batch: Products per step, each with one buyer and one gallery view.
         lr: Peak learning rate of the blocks; the head learns ten times faster.
         seed: Seeds the batches and the views.
+        negatives: Gallery photos of unshown toys added to each step as wrong
+            answers; 0 adds none.
+        augment: Whether each step shows the buyer views freshly augmented, which
+            runs them through the frozen blocks every time instead of once.
     """
 
     epochs: int = 8
     batch: int = 24
     lr: float = 1e-5
     seed: int = 0
+    negatives: int = 24
+    augment: bool = True
 
 
 @dataclass
@@ -219,8 +262,8 @@ def frozen_views(
 ) -> dict[Path, torch.Tensor]:
     """Run every view of every photo through the frozen blocks once.
 
-    Training then runs only the blocks that learn, several times faster; the views
-    are fixed, so the whole photo and the toy are the only augmentation.
+    Training then runs only the blocks that learn, several times faster on the
+    photos that need no fresh augmentation.
     """
     cached = {}
     for done, path in enumerate(paths, 1):
@@ -284,6 +327,9 @@ def finetune(
     boxes: Mapping[Path, list[Box]],
     options: TuneOptions,
     out: Path,
+    *,
+    negatives: Sequence[Sequence[Path]] = (),
+    crowded: Collection[Path] = frozenset(),
 ) -> TuneReport:
     """Train the tower's last blocks and save the epoch that validates best.
 
@@ -296,17 +342,30 @@ def finetune(
             boxes trains on its whole view only.
         options: How long and how hard to train.
         out: Where the learnt weights go, as safetensors with a JSON beside them.
+        negatives: The gallery photos of each toy no buyer photo shows.
+        crowded: Buyer photos with other toys beside the bought one; they train on
+            the whole view only, as their surest toy may be another.
     """
     rng = random.Random(options.seed)
     torch.manual_seed(options.seed)
+    boxes = {path: [] if path in crowded else list(b) for path, b in boxes.items()}
     products = [*train, *held_out]
-    cached = frozen_views(tuner, all_photos(products), boxes)
+    # Augmented buyer views pass the frozen blocks at every step, so training buyer
+    # photos need no cache then.
+    cached_buyers = held_out if options.augment else products
+    paths = [
+        *(p for product in products for p in product.gallery),
+        *(p for product in cached_buyers for p in product.buyer),
+        *(p for gallery in negatives for p in gallery),
+    ]
+    cached = frozen_views(tuner, list(dict.fromkeys(paths)), boxes)
     report = TuneReport(
         baseline=validate(tuner, cached, held_out, products),
         products=dict(
             Counter(f"train_{p.source}" for p in train)
             + Counter(f"val_{p.source}" for p in held_out)
-        ),
+        )
+        | {"negatives": len(negatives)},
     )
     log.info("baseline validated", **_rounded(report.baseline), products=len(train))
     blocks = [p for n, p in tuner.trainable().items() if ".head." not in f".{n}"]
@@ -331,6 +390,16 @@ def finetune(
         photo_views = cached[rng.choice(photos)]
         return photo_views[rng.randrange(len(photo_views))]
 
+    def buyer_views(toys: Sequence[TrainingProduct]) -> torch.Tensor:
+        if not options.augment:
+            return torch.stack([sample(t.buyer) for t in toys]).to(tuner.device_name)
+        images = []
+        for toy in toys:
+            path = rng.choice(toy.buyer)
+            photo_views = views(open_photo(path), boxes.get(path, []))
+            images.append(augment(rng.choice(photo_views), rng))
+        return tuner.trunk(tuner.pixels(images))
+
     best_state = {
         name: value.detach().clone() for name, value in tuner.trainable().items()
     }
@@ -339,11 +408,20 @@ def finetune(
         losses = []
         for _ in range(steps_per_epoch):
             toys = rng.sample(train, min(options.batch, len(train)))
-            hidden = torch.stack(
-                [sample(t.buyer) for t in toys] + [sample(t.gallery) for t in toys]
+            gallery = torch.stack([sample(t.gallery) for t in toys])
+            hidden = torch.cat(
+                [buyer_views(toys).half(), gallery.to(tuner.device_name)]
             )
-            embedded = tuner.learn(hidden.to(tuner.device_name))
-            loss = contrastive_loss(embedded[: len(toys)], embedded[len(toys) :])
+            embedded = tuner.learn(hidden)
+            wrong = None
+            if negatives and options.negatives:
+                picked = rng.sample(negatives, min(options.negatives, len(negatives)))
+                # Without gradients they cost one forward pass; they move the buyer
+                # photos away from them, which is all they are for.
+                with torch.no_grad():
+                    stacked = torch.stack([sample(g) for g in picked])
+                    wrong = tuner.learn(stacked.to(tuner.device_name))
+            loss = contrastive_loss(embedded[: len(toys)], embedded[len(toys) :], wrong)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()

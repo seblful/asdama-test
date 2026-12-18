@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -375,9 +376,13 @@ def test_finetune_trains_on_the_training_set(
     result = runner.invoke(app, ["finetune", "--epochs", "1", "--blocks", "1"])
 
     assert result.exit_code == 0, result.output
-    out = training_data.models / f"{tiny_model.name}-ozon-wb-b1.safetensors"
+    # Each run gets its own name, so no probe or index of older weights fits it.
+    (out,) = training_data.models.glob(f"{tiny_model.name}-ozon-wb-b1-*.safetensors")
     meta = json.loads(out.with_suffix(".json").read_text("utf-8"))
-    assert meta["products"] == {"train_ozon": 7, "train_wildberries": 1, "val_ozon": 1}
+    chosen = TrainingSet.load(training_data.splits / "training.json")
+    products = {(p.part, p.source, p.product) for p in chosen.photos}
+    expected = Counter(f"{part}_{source}" for part, source, _ in products)
+    assert meta["products"] == dict(expected) | {"negatives": 0}
 
 
 def test_finetune_needs_the_training_set(training_data: DataLayout) -> None:

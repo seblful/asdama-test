@@ -9,6 +9,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -168,19 +169,30 @@ def finetune(
     batch: Annotated[int, typer.Option(min=2, help="Products per step.")] = 24,
     lr: Annotated[float, typer.Option(help="Peak learning rate of the blocks.")] = 1e-5,
     seed: Annotated[int, typer.Option(help="Seed of the batches.")] = 0,
+    negatives: Annotated[
+        int, typer.Option(min=0, help="Unshown Ozon toys per step as wrong answers.")
+    ] = 24,
+    augment: Annotated[
+        bool, typer.Option(help="Show buyer views freshly augmented at each step.")
+    ] = True,
 ) -> None:
     """Fine-tune the embedder on the training set, apart from the evaluation.
 
     Trains and validates on data/splits/training.json, which `training-set` makes,
-    and saves the epoch that validates best under data/models.
+    and saves the epoch that validates best under data/models, named by the time it
+    started so that no probe or index made for older weights takes it for theirs.
     """
     from asdama_test.finetune import TowerTuner, TuneOptions, all_photos
     from asdama_test.finetune import finetune as train
     from asdama_test.training_set import (
         TrainingSet,
+        negative_galleries,
+        ozon_toy_groups,
         products_by_part,
         training_products,
     )
+
+    started = datetime.now()
 
     settings = configure()
     layout = DataLayout(settings.data.dir)
@@ -189,9 +201,9 @@ def finetune(
         console.print(f"[red]Нет {chosen_path}: сначала asdama-test training-set[/]")
         raise typer.Exit(1)
     ozon = OzonLayout(settings.data.dir)
-    toys = training_products(
-        ozon, read_jsonl(ozon.products, OzonProduct), read_labels(ozon.labels)
-    )
+    ozon_products = read_jsonl(ozon.products, OzonProduct)
+    ozon_labels = read_labels(ozon.labels)
+    toys = training_products(ozon, ozon_products, ozon_labels)
     cards = read_jsonl(layout.cards, Card) + read_jsonl(layout.unlisted_cards, Card)
     galleries: dict[tuple[Source, int], tuple[Path, ...]] = {
         ("ozon", toy.key): toy.gallery for toy in toys
@@ -199,30 +211,51 @@ def finetune(
     galleries |= {
         ("wildberries", card.nm_id): tuple(layout.card_photos(card)) for card in cards
     }
-    products, held_out = products_by_part(
-        TrainingSet.load(chosen_path), layout.root, galleries
+    chosen = TrainingSet.load(chosen_path)
+    products, held_out = products_by_part(chosen, layout.root, galleries)
+    unshown = negative_galleries(
+        ozon,
+        ozon_products,
+        ozon_toy_groups(ozon_products),
+        {p.toy for p in chosen.photos},
     )
+    crowded = {
+        layout.root / label.photo
+        for label in (*ozon_labels.values(), *read_labels(layout.labels).values())
+        if label.other_toys
+    }
     detector = Path(settings.model.detector).stem or "none"
     boxes = _photo_boxes(
         settings,
         layout.root,
-        all_photos([*products, *held_out]),
+        [*all_photos([*products, *held_out]), *(p for g in unshown for p in g)],
         layout.cache / f"boxes-{detector}.json",
     )
     sample = Table("Часть", "Источник", "Товары", "Фото", title="Выборка")
     for part, group in (("train", products), ("val", held_out)):
         for source in ("ozon", "wildberries"):
-            chosen = [p for p in group if p.source == source]
-            photos = sum(len(p.buyer) for p in chosen)
-            sample.add_row(part, source, str(len(chosen)), str(photos))
+            these = [p for p in group if p.source == source]
+            photos = sum(len(p.buyer) for p in these)
+            sample.add_row(part, source, str(len(these)), str(photos))
+    sample.add_row("неверные ответы", "ozon", str(len(unshown)), str(len(unshown)))
     console.print(sample)
     model = settings.model
     # A Hugging Face id or a local folder; either way its last part names the model.
     name = Path(model.embedder).name
-    out = layout.models / f"{name}-ozon-wb-b{blocks}.safetensors"
-    options = TuneOptions(epochs, batch, lr, seed)
+    stamp = started.strftime("%Y%m%d-%H%M")
+    out = layout.models / f"{name}-ozon-wb-b{blocks}-{stamp}.safetensors"
+    options = TuneOptions(epochs, batch, lr, seed, negatives, augment)
     tuner = TowerTuner(model.embedder, blocks, model.device)
-    result = train(tuner, products, held_out, boxes, options, out)
+    result = train(
+        tuner,
+        products,
+        held_out,
+        boxes,
+        options,
+        out,
+        negatives=unshown,
+        crowded=crowded,
+    )
     table = Table(
         "эпоха", "loss", "все", "Ozon", "Wildberries", title="Top-1 на отложенных"
     )
