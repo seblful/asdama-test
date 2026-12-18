@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { stubApi } from "../../testing/api";
@@ -28,7 +28,7 @@ const PHOTOS = [
   }),
 ];
 
-test("shows the headline numbers of the evaluation", async () => {
+test("leads with found, refused and wrong, then what the caution costs", async () => {
   stubApi({
     "GET /api/testset/summary": makeSummary(),
     "GET /api/testset": PHOTOS,
@@ -36,9 +36,53 @@ test("shows the headline numbers of the evaluation", async () => {
 
   renderWithRouter(<EvaluationReport />);
 
-  expect(await screen.findByText("169")).toBeDefined();
-  expect(screen.getByText("73%")).toBeDefined();
-  expect(screen.getByText("86%")).toBeDefined();
+  const headline = within(
+    await screen.findByRole("region", { name: "Главное" }),
+  );
+  expect(headline.getByText("54%")).toBeDefined();
+  expect(
+    headline.getByText("42 из 78 фото; ещё 2 — среди вариантов"),
+  ).toBeDefined();
+  expect(headline.getByText("87%")).toBeDefined();
+  expect(headline.getByText("8%")).toBeDefined();
+  expect(headline.getByText("13 из 169 фото")).toBeDefined();
+  expect(
+    headline.getByText(/42% фото товаров из базы она не узнаёт/),
+  ).toBeDefined();
+});
+
+test("keeps the ranking and the thresholds for specialists, folded", async () => {
+  stubApi({
+    "GET /api/testset/summary": makeSummary(),
+    "GET /api/testset": PHOTOS,
+  });
+
+  renderWithRouter(<EvaluationReport />);
+
+  const details = (await screen.findByText("Подробнее для специалистов"))
+    .parentElement;
+  expect(details?.tagName).toBe("DETAILS");
+  expect(details?.hasAttribute("open")).toBe(false);
+  expect(details?.textContent).toContain("первая в списке — 73%");
+  expect(details?.textContent).toContain("первых трёх — 86%");
+  expect(details?.textContent).toContain("от сходства 0,156");
+});
+
+test("shows the first rows of answers, and all of them on request", async () => {
+  const many = Array.from({ length: 40 }, (_, i) =>
+    makePhoto({ id: `m-${i}`, outcome: "exact" }),
+  );
+  stubApi({
+    "GET /api/testset/summary": makeSummary(),
+    "GET /api/testset": many,
+  });
+  renderWithRouter(<EvaluationReport />);
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Показать все 40" }),
+  );
+
+  expect(screen.getAllByRole("link")).toHaveLength(40);
 });
 
 test("shows how the hard photos went when they were labelled", async () => {
