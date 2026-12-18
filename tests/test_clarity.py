@@ -11,7 +11,9 @@ from asdama_test.clarity import (
     fit_probe,
     load_probe,
     out_of_fold,
+    probe_photos,
 )
+from asdama_test.labels import PhotoLabel
 
 
 def photos(seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -78,3 +80,15 @@ def test_only_a_probe_for_the_embedder_in_use_is_loaded(tmp_path: Path) -> None:
     loaded = load_probe(str(path), "fake/color")
     assert loaded is not None
     assert loaded.embedder == "fake/color"
+
+
+def test_the_probe_never_learns_from_photos_the_embedder_trained_on() -> None:
+    """Trained photos would teach it what the embedder knows, not what is clear."""
+    labels = {
+        name: PhotoLabel(
+            photo=name, product=1, verdict="same", packaged=False, agreed=True
+        )
+        for name in ("a.webp", "b.webp", "c.webp")
+    }
+
+    assert probe_photos(labels, {"b.webp"}) == ["a.webp", "c.webp"]

@@ -246,9 +246,11 @@ def train_clarity() -> None:
     """Teach the search to tell a photo whose toy cannot be made out, on Ozon photos.
 
     Learns from the labelled Ozon buyer photos only, so every Wildberries photo still
-    tests it. Saves the probe where ASDAMA_TEST_MODEL__CLARITY points.
+    tests it, and only from those the embedder did not train on. Saves the probe
+    where ASDAMA_TEST_MODEL__CLARITY points.
     """
-    from asdama_test.clarity import UNCLEAR_AT, fit_probe, out_of_fold
+    from asdama_test.clarity import UNCLEAR_AT, fit_probe, out_of_fold, probe_photos
+    from asdama_test.training_set import TrainingSet
 
     settings = configure()
     if not settings.model.clarity:
@@ -256,7 +258,13 @@ def train_clarity() -> None:
         raise typer.Exit(1)
     ozon = OzonLayout(settings.data.dir)
     labels = read_labels(ozon.labels)
-    photos = sorted(labels)
+    chosen_path = DataLayout(settings.data.dir).splits / "training.json"
+    trained = (
+        {p.photo for p in TrainingSet.load(chosen_path).photos if p.part == "train"}
+        if chosen_path.exists()
+        else set()
+    )
+    photos = probe_photos(labels, trained)
     embedder = _encoder(settings).embedder
     vectors = np.concatenate(
         [

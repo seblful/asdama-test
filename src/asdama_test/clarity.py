@@ -6,8 +6,12 @@ is not the shop's. A linear probe on the whole-photo vector, which the search
 computes anyway, tells these photos apart at no extra cost. It learns from labelled
 Ozon photos only, so every Wildberries photo still tests it, and its two classes are
 weighted evenly, so even odds is where it calls a photo unclear.
+
+It never learns from photos the embedder trained on: those all show the toy, so the
+probe would learn "the embedder knows this photo" instead of "the toy is clear".
 """
 
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -15,6 +19,7 @@ from typing import Final
 import numpy as np
 from pydantic import BaseModel
 
+from asdama_test.labels import PhotoLabel
 from asdama_test.logging import get_logger
 
 log = get_logger(__name__)
@@ -68,6 +73,18 @@ class ClarityProbe:
         """Read a probe written by `save`."""
         saved = _ProbeFile.model_validate_json(path.read_text(encoding="utf-8"))
         return cls(saved.embedder, np.array(saved.weights, np.float32), saved.bias)
+
+
+def probe_photos(
+    labels: Mapping[str, PhotoLabel], trained: Collection[str]
+) -> list[str]:
+    """Return the labelled photos the probe may learn from: those that never trained.
+
+    Args:
+        labels: The checked labels, by photo.
+        trained: The photos the embedder trained on.
+    """
+    return sorted(photo for photo in labels if photo not in trained)
 
 
 def fit_probe(vectors: np.ndarray, unclear: np.ndarray, embedder: str) -> ClarityProbe:
