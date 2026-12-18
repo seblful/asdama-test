@@ -549,3 +549,27 @@ def detector_parts(data: Path) -> dict[str, TrainingPart]:
         if sku is not None and sku in parts:
             sides[photo] = parts[sku]
     return sides
+
+
+def without_training_toys(
+    cards: Sequence[Card],
+    reviews: Sequence[Review],
+    catalog: Sequence[Card],
+    chosen: TrainingSet,
+) -> tuple[list[Card], list[Review]]:
+    """Drop the cards of every Wildberries toy the training set uses, and their reviews.
+
+    Other evaluation splits than the saved one would otherwise make the training
+    photos queries, or reference photos, of a model trained on them.
+
+    Args:
+        cards: The cards to sample bases and queries from.
+        reviews: Every collected review.
+        catalog: Every card, listed and unlisted, to tell each card's toy.
+        chosen: The training set, from `make_training_set`.
+    """
+    toy = toy_groups(catalog)
+    used = {p.toy for p in chosen.photos if p.source == "wildberries"}
+    kept_cards = [card for card in cards if toy.get(card.nm_id) not in used]
+    kept_reviews = [r for r in reviews if toy.get(r.nm_id) not in used]
+    return kept_cards, kept_reviews

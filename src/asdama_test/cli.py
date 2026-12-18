@@ -654,14 +654,28 @@ def cross_validate(
     """Repeat the evaluation over random splits to see how much the score varies.
 
     Every split gets its own base, index and thresholds; the saved split and index
-    are left alone. A photo shared by several splits is embedded once.
+    are left alone. A photo shared by several splits is embedded once. The toys of
+    the training set are left out, so no split tests on photos the model trained on.
     """
+    from asdama_test.training_set import TrainingSet, without_training_toys
+
     settings = configure()
     layout = DataLayout(settings.data.dir)
+    cards = read_jsonl(layout.cards, Card)
+    reviews = read_jsonl(layout.reviews, Review)
+    listed = len(cards)
+    chosen_path = layout.splits / "training.json"
+    if chosen_path.exists():
+        catalog = cards + read_jsonl(layout.unlisted_cards, Card)
+        chosen = TrainingSet.load(chosen_path)
+        cards, reviews = without_training_toys(cards, reviews, catalog, chosen)
+        console.print(
+            f"Без игрушек обучающей выборки: {len(cards)} из {listed} карточек"
+        )
     encoder = _encoder(settings)
     runs = cross_validate_splits(
-        read_jsonl(layout.cards, Card),
-        read_jsonl(layout.reviews, Review),
+        cards,
+        reviews,
         layout,
         encoder,
         range(seeds),
@@ -673,6 +687,7 @@ def cross_validate(
     summary = {
         "embedder": encoder.embedder.model_name,
         "base_size": base_size,
+        "cards": len(cards),
         "test_mean": {k: statistics.mean(m[k] for m in tests) for k in tests[0]},
         "test_std": {k: statistics.stdev(m[k] for m in tests) for k in tests[0]},
         "splits": [

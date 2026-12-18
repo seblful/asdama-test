@@ -33,6 +33,7 @@ from asdama_test.training_set import (
     toy_groups,
     training_products,
     wildberries_photos,
+    without_training_toys,
 )
 from tests.fakes import make_card, make_review, palette, save_photo
 
@@ -396,3 +397,18 @@ def test_the_detector_holds_out_what_the_embedder_holds_out(tmp_path: Path) -> N
         "ozon/b.webp": "val",
         "w/1.webp": "train",
     }
+
+
+def test_cross_validation_leaves_out_the_training_toys() -> None:
+    """A trained toy's cards and reviews go, siblings included; other toys stay."""
+    chosen = chosen_photos(("w/1.webp", "wildberries", 1, "train"))
+    toy = toy_groups(CARDS)
+    trained = chosen.model_copy(
+        update={"photos": (chosen.photos[0].model_copy(update={"toy": toy[1]}),)}
+    )
+    reviews = [make_review("a", 2), make_review("b", 3)]
+
+    cards, kept = without_training_toys(CARDS, reviews, CARDS, trained)
+
+    assert [card.nm_id for card in cards] == [3, 4, 5]
+    assert [review.nm_id for review in kept] == [3]
