@@ -8,10 +8,10 @@ export const Route = createFileRoute("/base")({ component: BasePage });
 function BasePage() {
   return (
     <>
-      <PageHeader title="Тестовая база">
-        Карточки ASDAMA, выбранные из каталога Wildberries. Фото, точное
-        название, артикул и ссылка взяты из карточки; фото из отзывов в базу не
-        входят.
+      <PageHeader title="База товаров">
+        Карточки ASDAMA с Wildberries, среди которых программа ищет игрушку:
+        фото, точное название, артикул и ссылка — как в карточке. Фото из
+        отзывов в базу не входят.
       </PageHeader>
       <CatalogBrowser />
     </>

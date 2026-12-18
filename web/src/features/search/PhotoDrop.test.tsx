@@ -7,7 +7,7 @@ const PHOTO = new File(["x"], "toy.png", { type: "image/png" });
 
 test("a chosen photo is handed over", async () => {
   const onFile = vi.fn();
-  render(<PhotoDrop onFile={onFile} />);
+  render(<PhotoDrop onFile={onFile} label="Фото игрушки" />);
 
   await userEvent.upload(screen.getByLabelText("Выбрать фото"), PHOTO);
 
@@ -16,7 +16,7 @@ test("a chosen photo is handed over", async () => {
 
 test("a dropped photo is handed over, a dropped text file is not", () => {
   const onFile = vi.fn();
-  render(<PhotoDrop onFile={onFile} />);
+  render(<PhotoDrop onFile={onFile} label="Фото игрушки" />);
   const target = screen.getByRole("region", { name: "Фото для поиска" });
   const text = new File(["x"], "notes.txt", { type: "text/plain" });
 
@@ -30,7 +30,7 @@ test("a dropped photo is handed over, a dropped text file is not", () => {
 });
 
 test("a file that is not a photo is told off until a photo comes", () => {
-  render(<PhotoDrop onFile={vi.fn()} />);
+  render(<PhotoDrop onFile={vi.fn()} label="Фото игрушки" />);
   const target = screen.getByRole("region", { name: "Фото для поиска" });
   const text = new File(["x"], "notes.txt", { type: "text/plain" });
 
@@ -43,11 +43,12 @@ test("a file that is not a photo is told off until a photo comes", () => {
 
 test("around a photo it offers to choose another", () => {
   render(
-    <PhotoDrop onFile={vi.fn()} caption="toy.png">
+    <PhotoDrop onFile={vi.fn()} label="Ваше фото" caption={<p>toy.png</p>}>
       <img alt="фото" src="blob:x" />
     </PhotoDrop>,
   );
 
   expect(screen.getByRole("button", { name: "Другое фото" })).toBeDefined();
   expect(screen.getByText("toy.png")).toBeDefined();
+  expect(screen.getByText("Ваше фото")).toBeDefined();
 });

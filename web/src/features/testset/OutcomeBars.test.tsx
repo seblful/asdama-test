@@ -13,7 +13,7 @@ test("each block is as wide as its share and names its count", () => {
   expect(exact.style.flex).toBe("42 1 0%");
   expect(exact.textContent).toContain("54%");
   expect(
-    screen.getByRole("button", { name: "Верный отказ: 79 фото, 87%" }),
+    screen.getByRole("button", { name: "Верно: нет в базе: 79 фото, 87%" }),
   ).toBeDefined();
 });
 

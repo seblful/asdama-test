@@ -1,4 +1,5 @@
 import type { SearchAnswer, ToyBox } from "../../api/client";
+import { cardedToys } from "./toys";
 
 /** A toy outlined on the photo, numbered as the answer lists it. */
 export interface ToyMark {
@@ -10,21 +11,16 @@ export interface ToyMark {
 /**
  * Number the toys of an answer as the answer lists them: the main toy 1, other toys
  * from the base after it, and toys that match no card marked with a question mark.
+ * A main toy with no card is still outlined where it is.
  */
 export function toyMarks(answer: SearchAnswer): ToyMark[] {
-  const found = answer.verdict === "found" || answer.verdict === "ambiguous";
-  // The whole photo can match best; the detector's surest box then stands for the toy.
-  const main =
-    answer.box ??
-    (found && answer.others.length === 0 ? answer.boxes[0] : undefined);
-  const marks: ToyMark[] = main
-    ? [{ box: main, label: "1", matched: found }]
-    : [];
-  answer.others.forEach((toy, index) => {
-    if (toy.box) {
-      marks.push({ box: toy.box, label: String(index + 2), matched: true });
-    }
-  });
+  const toys = cardedToys(answer);
+  const marks: ToyMark[] = toys.flatMap((toy) =>
+    toy.box ? [{ box: toy.box, label: toy.label, matched: true }] : [],
+  );
+  if (toys[0]?.label !== "1" && answer.box) {
+    marks.unshift({ box: answer.box, label: "1", matched: false });
+  }
   for (const box of answer.unmatched) {
     marks.push({ box, label: "?", matched: false });
   }

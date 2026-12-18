@@ -17,11 +17,11 @@ function SearchPage() {
   const { photo } = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
-    <>
+    <div className="mx-auto max-w-[53rem] space-y-10">
       <PageHeader title="Поиск игрушки по фото">
-        Загрузите фото игрушки — программа найдёт её среди карточек ASDAMA
-        тестовой базы и покажет карточку Wildberries: точное название, артикул,
-        ссылку и фото. Если игрушек на фото несколько, найдёт каждую.
+        Загрузите фото игрушки — программа найдёт её карточку на Wildberries:
+        точное название, артикул и ссылку. Если игрушек на фото несколько, ищет
+        каждую.
       </PageHeader>
       <PhotoSearch
         photoId={photo}
@@ -32,6 +32,6 @@ function SearchPage() {
           })
         }
       />
-    </>
+    </div>
   );
 }

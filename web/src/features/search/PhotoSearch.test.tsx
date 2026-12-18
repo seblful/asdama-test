@@ -9,7 +9,7 @@ import {
   makeChecked,
   makePhoto,
 } from "../../testing/fixtures";
-import { renderWithQueries } from "../../testing/render";
+import { renderWithRouter } from "../../testing/render";
 import { PhotoSearch } from "./PhotoSearch";
 
 beforeEach(() => {
@@ -38,15 +38,34 @@ const PHOTO = makePhoto({
   truth: makeCard({ nm_id: 7, title: "стела Припять", in_base: false }),
 });
 
+test("before any search, a buyer's photo of each answer is one click away", async () => {
+  const exact = makePhoto({
+    id: "e1-0",
+    truth: makeCard({ title: "демогоргон" }),
+  });
+  stubApi({
+    "GET /api/testset": [exact],
+    "POST /api/testset/e1-0/search": makeChecked({ photo: exact }),
+  });
+  renderWithRouter(<Page />);
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: /^Находит товар/ }),
+  );
+
+  expect(await screen.findByText("Товар найден")).toBeDefined();
+  expect(screen.queryByText("Посмотрите на примерах")).toBeNull();
+});
+
 test("an uploaded photo is searched and answered with its card", async () => {
   const fetchMock = stubApi({
     "GET /api/testset": [PHOTO],
     "POST /api/search": makeAnswer(),
   });
-  renderWithQueries(<Page />);
+  renderWithRouter(<Page />);
 
   await userEvent.upload(
-    screen.getByLabelText("Выбрать фото"),
+    await screen.findByLabelText("Выбрать фото"),
     new File(["x"], "toy.jpg", { type: "image/jpeg" }),
   );
 
@@ -70,7 +89,7 @@ test("a buyer's photo is searched and checked against the card they got", async 
     "GET /api/testset": [PHOTO],
     "POST /api/testset/r1-0/search": checked,
   });
-  renderWithQueries(<Page />);
+  renderWithRouter(<Page />);
 
   await userEvent.click(
     await screen.findByRole("button", {
@@ -95,7 +114,7 @@ test("a photo named in the address is searched on arrival", async () => {
     "POST /api/testset/r1-0/search": makeChecked({ photo: PHOTO }),
   });
 
-  renderWithQueries(<Page initial="r1-0" />);
+  renderWithRouter(<Page initial="r1-0" />);
 
   expect(
     await screen.findByText("Ответ верный: это товар покупателя"),
@@ -107,10 +126,10 @@ test("an unreadable upload explains what to send instead", async () => {
     "GET /api/testset": [],
     "POST /api/search": Response.json({ detail: "no" }, { status: 415 }),
   });
-  renderWithQueries(<Page />);
+  renderWithRouter(<Page />);
 
   await userEvent.upload(
-    screen.getByLabelText("Выбрать фото"),
+    await screen.findByLabelText("Выбрать фото"),
     new File(["x"], "toy.heic", { type: "image/heic" }),
   );
 

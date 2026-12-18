@@ -21,7 +21,10 @@ function whereTheCardIs({ photo }: CheckedAnswer): string {
     : "нет в тестовой базе";
 }
 
-/** The answer to a buyer's photo, checked against the card the buyer received. */
+/**
+ * The answer to a buyer's photo, checked against the card the buyer received: a
+ * bar under the comparison, with the verdict on the left and the card on the right.
+ */
 export function TruthCheck({ checked }: { checked: CheckedAnswer }) {
   const { tone } = OUTCOMES[checked.outcome];
   const blank = checked.photo.scene === "no_toy";
@@ -32,20 +35,28 @@ export function TruthCheck({ checked }: { checked: CheckedAnswer }) {
   return (
     <section
       aria-label="Проверка по отзыву"
-      className="animate-rise rounded-3xl bg-white p-6 ring-1 ring-zinc-200 sm:p-8"
+      className="animate-rise flex flex-col gap-4 rounded-3xl bg-white p-4 ring-1 ring-zinc-200 sm:flex-row sm:items-center sm:p-5"
     >
-      <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
-        Проверка по отзыву
-      </p>
-      <div className="mt-3 flex items-center gap-3">
+      <div className="flex min-w-0 flex-1 items-start gap-3">
         <StatusIcon tone={tone} />
-        <p className="text-lg font-semibold">{verdict}</p>
+        <div className="min-w-0">
+          <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
+            Проверка по отзыву
+          </p>
+          <p className="mt-0.5 font-semibold text-pretty">{verdict}</p>
+          {checked.photo.scene === "several_toys" ? (
+            <p className="mt-1 text-sm text-zinc-500">
+              На фото рядом есть и другие игрушки: отзыв проверяет только
+              купленную, карточки остальных проверить не по чему.
+            </p>
+          ) : null}
+        </div>
       </div>
-      <div className="mt-5 flex gap-4 rounded-2xl bg-zinc-50 p-3">
+      <div className="flex min-w-0 items-center gap-3 rounded-2xl bg-zinc-50 p-2 pr-4 sm:max-w-[55%]">
         <img
           src={truth.photo_url}
           alt={truth.title}
-          className="h-20 w-15 shrink-0 rounded-lg bg-zinc-100 object-cover"
+          className="h-16 w-12 shrink-0 rounded-lg bg-zinc-100 object-cover"
         />
         <div className="min-w-0 text-sm">
           <p className="text-zinc-500">Покупатель получил</p>
@@ -53,19 +64,13 @@ export function TruthCheck({ checked }: { checked: CheckedAnswer }) {
             href={truth.url}
             target="_blank"
             rel="noreferrer"
-            className="mt-0.5 line-clamp-2 font-medium underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-900"
+            className="mt-0.5 line-clamp-1 font-medium underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-900"
           >
             {truth.title}
           </a>
-          <p className="mt-1 text-zinc-500">
+          <p className="mt-0.5 text-zinc-500">
             Артикул {truth.nm_id} · {whereTheCardIs(checked)}
           </p>
-          {checked.photo.scene === "several_toys" ? (
-            <p className="mt-1 text-zinc-500">
-              На фото рядом есть и другие игрушки: отзыв проверяет только
-              купленную, карточки остальных проверить не по чему.
-            </p>
-          ) : null}
         </div>
       </div>
     </section>

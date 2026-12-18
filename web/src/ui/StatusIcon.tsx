@@ -15,6 +15,7 @@ const SIZES = {
   sm: { box: "size-4", icon: "size-2.5" },
   md: { box: "size-6", icon: "size-3.5" },
   lg: { box: "size-10", icon: "size-5" },
+  xl: { box: "size-14", icon: "size-7" },
 } as const;
 
 /** A status colour always paired with its own shape, so colour never speaks alone. */

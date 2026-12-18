@@ -27,7 +27,7 @@ export const OUTCOMES: Record<
     tone: "serious",
   },
   rejected: {
-    label: "Верный отказ",
+    label: "Верно: нет в базе",
     verdict: "Ответ верный: этого товара нет в базе",
     tone: "good",
   },
