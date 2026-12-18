@@ -15,13 +15,17 @@ from asdama_test.vision import PhotoEncoder
 from tests.fakes import ColorEmbedder, make_card, make_review, palette, write_dataset
 
 _PREFIX = Settings.model_config.get("env_prefix", "").upper()
+_GEMINI_KEYS = {"GEMINI_API_KEY", "GOOGLE_API_KEY"}
 
 
 @pytest.fixture(autouse=True)
 def _isolated_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Clear every variable the settings could read from the host."""
+    """Clear every variable the settings could read from the host.
+
+    The Gemini keys go too: with one, a test would call the real model.
+    """
     for key in list(os.environ):
-        if key.upper().startswith(_PREFIX):
+        if key.upper().startswith(_PREFIX) or key.upper() in _GEMINI_KEYS:
             monkeypatch.delenv(key, raising=False)
 
 

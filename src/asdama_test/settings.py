@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -85,6 +85,48 @@ class MatchSettings(BaseModel):
     )
 
 
+class CheckSettings(BaseModel):
+    """Gemini decision model that checks the search's best cards.
+
+    Its thresholds are calibrated by the `evaluate` command.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str = Field(
+        default="gemini-decision-2",
+        description="Gemini decision model that checks the top cards; empty turns the "
+        "check off",
+    )
+    api_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="Gemini API key; empty reads GEMINI_API_KEY, and with neither "
+        "the check is off",
+    )
+    proxy: SecretStr = Field(
+        default=SecretStr(""),
+        description="Proxy for the Gemini calls only; empty follows HTTPS_PROXY",
+    )
+    timeout: float = Field(
+        default=30,
+        gt=0,
+        le=300,
+        description="Seconds to wait for Gemini before answering from the search alone",
+    )
+    accept: float = Field(
+        default=0.899,
+        ge=0,
+        le=1,
+        description="Lowest chance that the best checked card is the photo's product",
+    )
+    margin: float = Field(
+        default=0.1,
+        ge=0,
+        le=1,
+        description="Lead over the runner-up's chance that makes a match exact",
+    )
+
+
 class Settings(BaseSettings):
     """Application settings, read from variables prefixed `ASDAMA_TEST_`.
 
@@ -98,6 +140,7 @@ class Settings(BaseSettings):
     data: DataSettings = Field(default_factory=DataSettings)
     model: ModelSettings = Field(default_factory=ModelSettings)
     match: MatchSettings = Field(default_factory=MatchSettings)
+    check: CheckSettings = Field(default_factory=CheckSettings)
 
     model_config = SettingsConfigDict(
         # Keeps generic names the platform sets, such as HOST or PORT, from colliding.

@@ -66,6 +66,19 @@ class EvaluationSummary(BaseModel):
     accept: float
     margin: float
     score: float = Field(description="Mean of the found and the rejected rates")
+    checker: str | None = Field(
+        default=None,
+        description="The decision model that checked the best cards; None if none did",
+    )
+    check_accept: float | None = Field(
+        default=None, description="Lowest checked chance counted as found"
+    )
+    check_margin: float | None = Field(
+        default=None, description="Lead in chance over the runner-up for an exact match"
+    )
+    search_score: float | None = Field(
+        default=None, description="The score of the search alone, before the check"
+    )
     edges: EdgeSummary | None = Field(
         description="Photos of several toys and of none; None without labels"
     )

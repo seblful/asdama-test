@@ -11,6 +11,7 @@ from PIL import Image
 
 from asdama_test.dataset import Card, DataLayout, Review, write_jsonl
 from asdama_test.images import Box
+from asdama_test.search import CheckFailedError
 
 
 class ColorEmbedder:
@@ -25,6 +26,47 @@ class ColorEmbedder:
         )
         rows += 1e-6  # a black image would otherwise divide by zero
         return (rows / np.linalg.norm(rows, axis=1, keepdims=True)).reshape(-1, 3)
+
+
+class ChoosyChecker:
+    """Check cards by a rule: the chance of each card is looked up by its article.
+
+    Args:
+        chances: The chance answered for each article; any other card gets `rest`.
+        rest: The chance of a card not in `chances`.
+        fails: Raise `CheckFailedError` instead of answering.
+    """
+
+    fingerprint = "fake/choosy"
+
+    def __init__(
+        self, chances: dict[int, float], rest: float = 0.05, *, fails: bool = False
+    ) -> None:
+        self.chances = chances
+        self.rest = rest
+        self.fails = fails
+        self.asked: list[tuple[int, ...]] = []
+
+    def check(self, photo: Image.Image, nm_ids: Sequence[int]) -> tuple[float, ...]:
+        """Return the looked-up chance of each card, or fail if told to."""
+        self.asked.append(tuple(nm_ids))
+        if self.fails:
+            raise CheckFailedError("the checker is down")
+        return tuple(self.chances.get(nm_id, self.rest) for nm_id in nm_ids)
+
+
+class FirstCardChecker:
+    """Say the first card asked about is surely the product, and the rest are not."""
+
+    fingerprint = "fake/first"
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[int, ...]] = []
+
+    def check(self, photo: Image.Image, nm_ids: Sequence[int]) -> tuple[float, ...]:
+        """Return a high chance for the first card and a low one for the others."""
+        self.asked.append(tuple(nm_ids))
+        return (0.95, *(0.05 for _ in nm_ids[1:]))
 
 
 class HalvesDetector:

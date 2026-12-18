@@ -1,5 +1,6 @@
 """Tests for judging answers, calibrating the thresholds and cross-validating."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,16 +13,25 @@ from asdama_test.evaluate import (
     cross_validate,
     crowded_queries,
     edge_report,
+    evaluate_split,
     fair,
     judge,
     report,
 )
+from asdama_test.index import build_index
 from asdama_test.labels import PhotoLabel
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict
-from asdama_test.search import PhotoRanking, ToyRanking
-from asdama_test.split import Query, Split
+from asdama_test.search import PhotoRanking, Searcher, ToyRanking, checked
+from asdama_test.split import Query, Split, make_split
 from asdama_test.vision import PhotoEncoder
-from tests.fakes import ColorEmbedder, make_card, make_review, palette, write_dataset
+from tests.fakes import (
+    ColorEmbedder,
+    FirstCardChecker,
+    make_card,
+    make_review,
+    palette,
+    write_dataset,
+)
 
 
 def query(nm_id: int, *, in_base: bool) -> Query:
@@ -111,6 +121,52 @@ def test_calibrate_prefers_a_margin_when_it_costs_nothing() -> None:
     queries += [ranked(nm, (0.4, 0.3), in_base=False) for nm in range(6, 11)]
 
     assert calibrate(queries).margin == 0.1
+
+
+def test_calibrate_tunes_the_checked_thresholds_on_top_of_the_search() -> None:
+    """Given the search's thresholds, only those on the checker's chances move."""
+    queries = [
+        replace(r, ranked=checked(r.ranked, [0.9 + r.query.nm_id / 100, 0.1]))
+        for r in (ranked(nm, (0.5, 0.4), in_base=True) for nm in range(1, 6))
+    ]
+    queries += [
+        replace(r, ranked=checked(r.ranked, [0.3 + r.query.nm_id / 100, 0.1]))
+        for r in (ranked(nm, (0.5, 0.4), in_base=False) for nm in range(6, 11))
+    ]
+    base = Thresholds(0.45, 0.05)
+
+    thresholds = calibrate(queries, base=base)
+
+    assert (thresholds.accept, thresholds.margin) == (base.accept, base.margin)
+    assert thresholds.checked is not None
+    assert 0.4 < thresholds.checked.accept <= 0.91
+    assert report(queries, thresholds).score == 1.0
+
+
+def test_evaluation_with_a_checker_keeps_the_search_alone_too(tmp_path: Path) -> None:
+    """The checked answers are evaluated, and the search's own beside them."""
+    cards = [make_card(nm, imt_id=nm % 3) for nm in range(1, 13)]
+    reviews = [
+        make_review(f"r{nm}-{i}", nm, nm % 3) for nm in range(1, 13) for i in range(2)
+    ]
+    colors = dict(zip(range(1, 13), palette(12), strict=True))
+    layout = write_dataset(tmp_path, cards, reviews, colors)
+    split = make_split(cards, reviews, layout, base_size=6)
+    encoder = PhotoEncoder(ColorEmbedder(), None)
+    index = build_index([c for c in cards if c.nm_id in split.base], layout, encoder)
+    # The checker trusts the search's best card: the first one it is asked about.
+    checker = FirstCardChecker()
+
+    evaluation = evaluate_split(
+        Searcher(encoder, index, checker=checker), split, layout.root
+    )
+
+    assert evaluation.searched is not None
+    assert len(evaluation.searched) == len(evaluation.test)
+    assert all(r.ranked.main.checked for r in evaluation.test)
+    assert not any(r.ranked.main.checked for r in evaluation.searched)
+    assert evaluation.thresholds.checked is not None
+    assert len(checker.asked) == len(evaluation.calibration) + len(evaluation.test)
 
 
 def test_cross_validation_evaluates_one_split_per_seed(tmp_path: Path) -> None:

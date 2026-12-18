@@ -20,6 +20,7 @@ from asdama_test.split import Split
 from asdama_test.vision import PhotoEncoder
 from tests.fakes import (
     ColorEmbedder,
+    FirstCardChecker,
     make_card,
     make_review,
     palette,
@@ -60,9 +61,23 @@ def test_settings_command_prints_the_defaults(
 
     assert result.exit_code == 0, result.output
     printed = json.loads(result.stdout)
-    assert printed.keys() == {"logging", "data", "model", "match"}
+    assert printed.keys() == {"logging", "data", "model", "match", "check"}
     assert printed["logging"] == {"format": "text", "level": "INFO"}
     assert list(tmp_path.iterdir()) == []
+
+
+def test_settings_command_hides_the_gemini_key_and_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The key and the proxy, which can hold a password, are masked when printed."""
+    monkeypatch.setenv("ASDAMA_TEST_CHECK__API_KEY", "key-that-must-not-show")
+    monkeypatch.setenv("ASDAMA_TEST_CHECK__PROXY", "http://user:pw-hidden@host:1")
+
+    result = runner.invoke(app, ["settings"])
+
+    assert result.exit_code == 0, result.output
+    assert "key-that-must-not-show" not in result.stdout
+    assert "pw-hidden" not in result.stdout
 
 
 def test_version_flag_works_without_a_subcommand() -> None:
@@ -266,3 +281,34 @@ def test_train_clarity_learns_from_labelled_ozon_photos(
         [Image.new("RGB", (4, 4), (120, 121, 122)), Image.new("RGB", (4, 4), "red")]
     )
     assert probe.unclear(np.stack([grey, red])).round().tolist() == [1, 0]
+
+
+def test_evaluate_with_a_checker_reports_the_search_alone_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checked answers are scored, and so is the search without the check."""
+    cards = [make_card(nm, imt_id=nm % 3) for nm in range(1, 13)]
+    reviews = [
+        make_review(f"r{nm}x{i}", nm, nm % 3) for nm in range(1, 13) for i in range(2)
+    ]
+    layout = write_dataset(
+        tmp_path / "data",
+        cards,
+        reviews,
+        dict(zip(range(1, 13), palette(12), strict=True)),
+    )
+    monkeypatch.setenv("ASDAMA_TEST_DATA__DIR", str(layout.root))
+    monkeypatch.setenv("ASDAMA_TEST_MODEL__CLARITY", "")
+    monkeypatch.setattr(
+        cli, "_encoder", lambda _settings: PhotoEncoder(ColorEmbedder(), None)
+    )
+    monkeypatch.setattr(cli, "_checker", lambda *_args, **_kw: FirstCardChecker())
+    for args in (["split", "--base-size", "6"], ["build-index"], ["evaluate"]):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+
+    summary = json.loads((layout.results / "evaluation.json").read_text("utf-8"))
+    assert summary["checker"] == "fake/first"
+    assert summary["test (tuned)"]["thresholds"]["checked"] is not None
+    assert "test (search only)" in summary
+    assert "ASDAMA_TEST_CHECK__ACCEPT=" in result.output

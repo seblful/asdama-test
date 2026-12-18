@@ -547,6 +547,54 @@
             "title": "Score",
             "description": "Mean of the found and the rejected rates"
           },
+          "checker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checker",
+            "description": "The decision model that checked the best cards; None if none did"
+          },
+          "check_accept": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Accept",
+            "description": "Lowest checked chance counted as found"
+          },
+          "check_margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Margin",
+            "description": "Lead in chance over the runner-up for an exact match"
+          },
+          "search_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Score",
+            "description": "The score of the search alone, before the check"
+          },
           "edges": {
             "anyOf": [
               {
@@ -620,7 +668,13 @@
           "score": {
             "type": "number",
             "title": "Score",
-            "description": "Similarity corrected with CSLS; higher is closer"
+            "description": "Similarity corrected with CSLS, or when checked the chance from 0 to 1 that the card is the photo's product; higher is closer"
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked",
+            "description": "The score is the Gemini decision model's chance, not a similarity",
+            "default": false
           }
         },
         "type": "object",
@@ -828,12 +882,36 @@
           "accept": {
             "type": "number",
             "title": "Accept",
-            "description": "Lowest score counted as found"
+            "description": "Lowest similarity counted as found"
           },
           "margin": {
             "type": "number",
             "title": "Margin",
             "description": "Lead over the runner-up for an exact match"
+          },
+          "check_accept": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Accept",
+            "description": "Lowest checked chance counted as found; None without thresholds for the check"
+          },
+          "check_margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Margin",
+            "description": "Lead in checked chance for an exact match"
           },
           "elapsed_ms": {
             "type": "integer",

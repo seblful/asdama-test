@@ -44,7 +44,7 @@ from asdama_test.matcher import Candidate, Thresholds, Verdict
 from asdama_test.ozon import OzonLayout, OzonProduct, label_sheets
 from asdama_test.ozon import collect_ozon as collect_ozon_photos
 from asdama_test.preview import side_by_side
-from asdama_test.search import PhotoVerdict, Searcher, SearchResult
+from asdama_test.search import CardChecker, PhotoVerdict, Searcher, SearchResult
 from asdama_test.settings import Settings
 from asdama_test.split import Split, make_split
 
@@ -70,6 +70,10 @@ _VERDICTS = {
     ),
     PhotoVerdict.NO_TOY: "[bold red]Игрушек на фото не найдено[/]",
 }
+# The evaluation's report on the test photos as the search alone answers them.
+_SEARCH_ONLY = "test (search only)"
+# Seconds an evaluation waits for one check: long enough to sit out a rate limit.
+_PATIENT_CHECK = 600
 # Embedding a few photos at a time keeps their decoded pixels out of memory.
 _PROBE_BATCH = 16
 _OTHER_TOY = {
@@ -456,13 +460,17 @@ def evaluate() -> None:
     layout = DataLayout(settings.data.dir)
     sampled = Split.load(layout.split)
     labels = read_labels(layout.labels)
-    evaluation = evaluate_split(_searcher(settings), sampled, layout.root, labels)
+    searcher = _searcher(settings, remember=True)
+    evaluation = evaluate_split(searcher, sampled, layout.root, labels)
     tuned = evaluation.thresholds
     reports = {
         "calibration (tuned)": report(evaluation.calibration, tuned),
         "test (tuned)": report(evaluation.test, tuned),
         "test (settings)": report(evaluation.test, _thresholds(settings)),
     }
+    if evaluation.searched is not None:
+        search_only = Thresholds(tuned.accept, tuned.margin)
+        reports[_SEARCH_ONLY] = report(evaluation.searched, search_only)
     console.print(_report_table(reports))
     edges = evaluation.edges()
     if labels:
@@ -471,7 +479,13 @@ def evaluate() -> None:
         f"Подобранные пороги: ASDAMA_TEST_MATCH__ACCEPT={tuned.accept} "
         f"ASDAMA_TEST_MATCH__MARGIN={tuned.margin}"
     )
+    if tuned.checked is not None:
+        console.print(
+            f"Пороги проверки Gemini: ASDAMA_TEST_CHECK__ACCEPT={tuned.checked.accept} "
+            f"ASDAMA_TEST_CHECK__MARGIN={tuned.checked.margin}"
+        )
     summary: dict[str, object] = {name: _report_json(r) for name, r in reports.items()}
+    summary["checker"] = searcher.checker.fingerprint if searcher.checker else None
     summary["labelled"] = bool(labels)
     summary["edge cases (tuned)"] = asdict(edges)
     layout.results.mkdir(parents=True, exist_ok=True)
@@ -562,7 +576,8 @@ def _write_answers(
 
 
 def _thresholds(settings: Settings) -> Thresholds:
-    return Thresholds(settings.match.accept, settings.match.margin)
+    checked = Thresholds(settings.check.accept, settings.check.margin)
+    return Thresholds(settings.match.accept, settings.match.margin, checked)
 
 
 def _encoder(settings: Settings) -> PhotoEncoder:
@@ -572,11 +587,36 @@ def _encoder(settings: Settings) -> PhotoEncoder:
     return encoder_from_settings(settings.model)
 
 
-def _searcher(settings: Settings) -> Searcher:
-    index = CatalogIndex.load(DataLayout(settings.data.dir).index_dir)
+def _searcher(settings: Settings, *, remember: bool = False) -> Searcher:
+    """Load the models, the index, the probe and the checker the settings name.
+
+    Args:
+        settings: What to load.
+        remember: Keep the checker's answers in `data/results/checks.jsonl`, so a
+            rerun of an evaluation asks Gemini nothing twice.
+    """
+    layout = DataLayout(settings.data.dir)
+    index = CatalogIndex.load(layout.index_dir)
     encoder = _encoder(settings)
     probe = load_probe(settings.model.clarity, encoder.embedder.model_name)
-    return Searcher(encoder, index, probe)
+    return Searcher(encoder, index, probe, _checker(settings, index, remember=remember))
+
+
+def _checker(
+    settings: Settings, index: CatalogIndex, *, remember: bool
+) -> CardChecker | None:
+    """Build the Gemini checker for the index's cards; None when it is off."""
+    from asdama_test.check import CachedChecker, checker_from_settings
+
+    layout = DataLayout(settings.data.dir)
+    base = set(index.nm_ids)
+    cards = [card for card in read_jsonl(layout.cards, Card) if card.nm_id in base]
+    # Answers kept for a rerun belong to an evaluation, which waits out rate limits.
+    timeout = _PATIENT_CHECK if remember else None
+    checker = checker_from_settings(settings.check, layout, cards, timeout=timeout)
+    if checker is None or not remember:
+        return checker
+    return CachedChecker(checker, layout.results / "checks.jsonl")
 
 
 def _report_table(reports: Mapping[str, Report]) -> Table:
@@ -585,6 +625,11 @@ def _report_table(reports: Mapping[str, Report]) -> Table:
         "фото в базе / не в базе": lambda r: f"{r.in_base} / {r.not_in_base}",
         "пороги accept / margin": lambda r: (
             f"{r.thresholds.accept} / {r.thresholds.margin}"
+        ),
+        "пороги Gemini accept / margin": lambda r: (
+            f"{r.thresholds.checked.accept} / {r.thresholds.checked.margin}"
+            if r.thresholds.checked
+            else "—"
         ),
         "top-1 поиска": lambda r: f"{r.top1:.0%}",
         "top-3 поиска": lambda r: f"{r.top3:.0%}",

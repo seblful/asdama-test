@@ -10,24 +10,63 @@ cannot be made out, or a clear toy that is not in the base.
 Ranking is kept apart from deciding: a `PhotoRanking` holds every ranking an answer
 needs, and `answer` applies the thresholds to it, cheaply enough for calibration to
 try thousands of thresholds on rankings computed once.
+
+A checker can then rescore the main toy's best cards with the chance that each is the
+photo's product. Similarity cannot tell a toy from its near-identical variants, or a
+grey 3D print from the glossy render of the same toy; a model that looks at the photo
+beside each card's pictures can. Its chances are decided on by thresholds of their own,
+and when it cannot answer, the search's own ranking stands.
 """
 
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, Protocol
 
 import numpy as np
 from PIL import Image
 
 from asdama_test.clarity import UNCLEAR_AT, ClarityProbe
-from asdama_test.images import Box, nested
+from asdama_test.images import Box, load_image, nested
 from asdama_test.index import CatalogIndex
+from asdama_test.logging import get_logger
 from asdama_test.matcher import Candidate, Decision, Thresholds, Verdict, decide
 
 if TYPE_CHECKING:
     from asdama_test.vision import EncodedImage, PhotoEncoder
+
+
+log = get_logger(__name__)
+
+# How many of the main toy's best cards a checker rescores: the right card is among the
+# search's best three for 97% of the test photos in the base.
+CHECKED_CARDS: Final = 3
+# Checks overlap during an evaluation, but only a little: Gemini's free tier allows
+# about six a minute, and more at once would only wait longer for their turn.
+_CHECK_WORKERS: Final = 2
+
+
+class CheckFailedError(RuntimeError):
+    """A checker could not answer, so the search answers alone."""
+
+
+class CardChecker(Protocol):
+    """Tell how likely each of a few cards is the product in a photo."""
+
+    @property
+    def fingerprint(self) -> str:
+        """Name the model and the questions, which together decide the answers."""
+        ...
+
+    def check(self, photo: Image.Image, nm_ids: Sequence[int]) -> tuple[float, ...]:
+        """Return the chance, from 0 to 1, that the photo's toy is each card's product.
+
+        Raises:
+            CheckFailedError: The checker could not answer.
+        """
+        ...
 
 
 class PhotoVerdict(StrEnum):
@@ -42,10 +81,18 @@ class PhotoVerdict(StrEnum):
 
 @dataclass(frozen=True)
 class ToyRanking:
-    """A toy of the photo, or the whole photo when `box` is None, and its ranking."""
+    """A toy of the photo, or the whole photo when `box` is None, and its ranking.
+
+    Args:
+        box: Where the toy is; None is the whole photo.
+        ranking: The cards, best first.
+        checked: The scores are a checker's chances that each card is the toy's
+            product, not the search's similarities.
+    """
 
     box: Box | None
     ranking: tuple[Candidate, ...]
+    checked: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,11 +117,19 @@ class PhotoRanking:
 
 @dataclass(frozen=True)
 class ToyAnswer:
-    """A toy of the photo, the decision on it and the ranking behind it."""
+    """A toy of the photo, the decision on it and the ranking behind it.
+
+    Args:
+        box: Where the toy is; None is the whole photo.
+        decision: The verdict and the cards to show.
+        ranking: The cards the decision was made from, best first.
+        checked: The scores are a checker's chances, not similarities.
+    """
 
     box: Box | None
     decision: Decision
     ranking: tuple[Candidate, ...]
+    checked: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,11 +220,19 @@ def answer(ranked: PhotoRanking, thresholds: Thresholds) -> SearchResult:
     that toy, not a look-alike, so it leaves the main answer. When the photo as a
     whole matches nothing but one of its toys does, that toy leads the answer: the
     other toys diluted the photo's match.
+
+    A main toy whose cards a checker rescored is decided by `thresholds.checked`,
+    and the cards the checker judged are its alone to show or withhold: another
+    toy's box, matched by similarity only, cannot bring one of them back.
+
+    Raises:
+        ValueError: The main toy was checked but `thresholds` has none for chances.
     """
-    main = _decide(ranked.main, thresholds)
+    main = _decide(ranked.main, _thresholds_for(ranked.main, thresholds))
     shown = [candidate.nm_id for candidate in main.decision.candidates]
     taken = [] if ranked.main.box is None else [ranked.main.box]
-    best_cards = set(shown[:1])
+    judged = {c.nm_id for c in ranked.main.ranking} if ranked.main.checked else set()
+    best_cards = set(shown[:1]) | judged
     others: list[ToyAnswer] = []
     unmatched: list[Box] = []
     for toy in sorted(ranked.toys, key=_top_score, reverse=True):
@@ -201,8 +264,36 @@ def answer(ranked: PhotoRanking, thresholds: Thresholds) -> SearchResult:
     )
 
 
+def checked(ranked: PhotoRanking, chances: Sequence[float]) -> PhotoRanking:
+    """Rank the main toy's best cards by a checker's chances instead of similarity.
+
+    Args:
+        ranked: The photo's rankings; its main ranking's first cards were checked.
+        chances: The chance for each of those cards, in ranking order.
+    """
+    cards = ranked.main.ranking[: len(chances)]
+    rescored = sorted(
+        (Candidate(c.nm_id, float(p)) for c, p in zip(cards, chances, strict=True)),
+        key=lambda candidate: -candidate.score,
+    )
+    return replace(
+        ranked, main=ToyRanking(ranked.main.box, tuple(rescored), checked=True)
+    )
+
+
+def _thresholds_for(toy: ToyRanking, thresholds: Thresholds) -> Thresholds:
+    """Return the thresholds for the scale of the toy's scores."""
+    if not toy.checked:
+        return thresholds
+    if thresholds.checked is None:
+        msg = "the main toy's cards were checked: pass thresholds for the chances"
+        raise ValueError(msg)
+    return thresholds.checked
+
+
 def _decide(toy: ToyRanking, thresholds: Thresholds) -> ToyAnswer:
-    return ToyAnswer(toy.box, decide(list(toy.ranking), thresholds), toy.ranking)
+    decision = decide(list(toy.ranking), thresholds)
+    return ToyAnswer(toy.box, decision, toy.ranking, toy.checked)
 
 
 def _best(toy: ToyAnswer) -> int:
@@ -228,11 +319,13 @@ class Searcher:
         encoder: Embeds a photo's views.
         index: The cards to rank, embedded by the same model.
         probe: Tells a photo whose toy cannot be made out; optional.
+        checker: Rescores the main toy's best cards; optional.
     """
 
     encoder: PhotoEncoder
     index: CatalogIndex
     probe: ClarityProbe | None = None
+    checker: CardChecker | None = None
 
     def __post_init__(self) -> None:
         """Refuse an index or probe that reads another model's vectors."""
@@ -267,6 +360,44 @@ class Searcher:
         row = encoded.views.index(None)
         return float(self.probe.unclear(encoded.vectors[row : row + 1])[0])
 
-    def search(self, photo: Image.Image, thresholds: Thresholds) -> SearchResult:
-        """Return what the photo shows: its toys and the cards they match."""
-        return answer(self.rank_encoded(self.encoder.encode_image(photo)), thresholds)
+    def check(self, photo: Image.Image, ranked: PhotoRanking) -> PhotoRanking:
+        """Have the checker rescore the main toy's best cards, if there is one.
+
+        A checker that fails leaves the search's ranking to answer alone, so a slow or
+        unreachable model costs the answer its check, never the answer itself.
+        """
+        if self.checker is None or not ranked.main.ranking:
+            return ranked
+        nm_ids = [c.nm_id for c in ranked.main.ranking[:CHECKED_CARDS]]
+        try:
+            chances = self.checker.check(photo, nm_ids)
+        except CheckFailedError as error:
+            log.warning("card check failed, the search answers alone", error=str(error))
+            return ranked
+        return checked(ranked, chances)
+
+    def check_all(
+        self, photos: Sequence[Path], rankings: Sequence[PhotoRanking]
+    ) -> list[PhotoRanking]:
+        """Check the rankings of many photos, several at a time."""
+        with ThreadPoolExecutor(_CHECK_WORKERS) as pool:
+            return list(
+                pool.map(
+                    lambda path, ranked: self.check(load_image(path), ranked),
+                    photos,
+                    rankings,
+                )
+            )
+
+    def search(
+        self, photo: Image.Image, thresholds: Thresholds, *, check: bool = True
+    ) -> SearchResult:
+        """Return what the photo shows: its toys and the cards they match.
+
+        Args:
+            photo: The photo to search.
+            thresholds: Where a match starts, for scores and for checked chances.
+            check: Let the checker rescore the best cards; off only to warm up.
+        """
+        ranked = self.rank_encoded(self.encoder.encode_image(photo))
+        return answer(self.check(photo, ranked) if check else ranked, thresholds)

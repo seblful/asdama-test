@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from asdama_test.catalog.service import Catalog
+from asdama_test.check import checker_from_settings
 from asdama_test.clarity import load_probe
 from asdama_test.dataset import Card, DataLayout, read_jsonl
 from asdama_test.evaluate import blank_queries, fair
@@ -33,7 +34,7 @@ def load_context(settings: Settings, encoder: PhotoEncoder) -> AppContext:
     """Load the test base, its index and the evaluation results.
 
     Args:
-        settings: Where the data is and which thresholds decide.
+        settings: Where the data is, which thresholds decide and who checks.
         encoder: The models that embed a photo, the same that built the index.
     """
     layout = DataLayout(settings.data.dir)
@@ -41,9 +42,12 @@ def load_context(settings: Settings, encoder: PhotoEncoder) -> AppContext:
     cards = {card.nm_id: card for card in read_jsonl(layout.cards, Card)}
     catalog = Catalog(layout, cards, split.base)
     probe = load_probe(settings.model.clarity, encoder.embedder.model_name)
+    base_cards = [cards[nm_id] for nm_id in split.base]
+    checker = checker_from_settings(settings.check, layout, base_cards)
+    checked = Thresholds(settings.check.accept, settings.check.margin)
     finder = PhotoFinder(
-        Searcher(encoder, CatalogIndex.load(layout.index_dir), probe),
-        Thresholds(settings.match.accept, settings.match.margin),
+        Searcher(encoder, CatalogIndex.load(layout.index_dir), probe, checker),
+        Thresholds(settings.match.accept, settings.match.margin, checked),
         catalog,
     )
     labels = read_labels(layout.labels)

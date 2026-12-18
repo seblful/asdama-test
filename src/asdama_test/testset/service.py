@@ -27,6 +27,7 @@ from asdama_test.testset.schemas import (
 
 # The evaluation's reports on held-out photos, at the thresholds it calibrated.
 _REPORT: Final = "test (tuned)"
+_SEARCH_ONLY: Final = "test (search only)"
 _EDGES: Final = "edge cases (tuned)"
 
 
@@ -159,6 +160,8 @@ def _read_summary(path: Path) -> EvaluationSummary | None:
     report = reports[_REPORT]
     outcomes = report["outcomes"]
     edges = reports.get(_EDGES) if reports.get("labelled") else None
+    checked = report["thresholds"].get("checked") or {}
+    search_only = reports.get(_SEARCH_ONLY)
     return EvaluationSummary(
         photos_in_base=report["in_base"],
         photos_not_in_base=report["not_in_base"],
@@ -168,5 +171,9 @@ def _read_summary(path: Path) -> EvaluationSummary | None:
         accept=report["thresholds"]["accept"],
         margin=report["thresholds"]["margin"],
         score=report["score"],
+        checker=reports.get("checker"),
+        check_accept=checked.get("accept"),
+        check_margin=checked.get("margin"),
+        search_score=search_only["score"] if search_only else None,
         edges=EdgeSummary.model_validate(edges) if edges else None,
     )

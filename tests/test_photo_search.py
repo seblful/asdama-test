@@ -12,7 +12,7 @@ from PIL import Image
 from asdama_test.clarity import ClarityProbe
 from asdama_test.dataset import DataLayout
 from asdama_test.split import Split
-from tests.fakes import palette
+from tests.fakes import ChoosyChecker, palette
 from tests.served import serve
 
 
@@ -139,3 +139,46 @@ def test_a_photo_too_murky_to_make_out_is_told_so(
 
     assert answer["verdict"] == "unclear"
     assert answer["matches"] == []
+
+
+def test_checked_answer_shows_the_checkers_chance(evaluated: DataLayout) -> None:
+    """With a checker, the card it is sure of is the answer, scored by its chance."""
+    nm_id, color = base_card(evaluated)
+    checker = ChoosyChecker({nm_id: 0.97})
+
+    with serve(evaluated.root, checker=checker) as client:
+        answer = upload(client, color).json()
+
+    assert checker.asked, "the checker was never asked"
+    assert answer["verdict"] == "found"
+    assert answer["matches"] == [
+        {**answer["matches"][0], "score": 0.97, "checked": True},
+    ]
+    assert answer["matches"][0]["card"]["nm_id"] == nm_id
+    assert (answer["check_accept"], answer["check_margin"]) == (0.899, 0.1)
+
+
+def test_a_card_the_checker_doubts_is_not_shown(evaluated: DataLayout) -> None:
+    """The checker can turn down the search's best card: it is only the nearest."""
+    _, color = base_card(evaluated)
+
+    with serve(evaluated.root, checker=ChoosyChecker({}, rest=0.3)) as client:
+        answer = upload(client, color).json()
+
+    assert answer["verdict"] == "not_found"
+    assert answer["matches"] == []
+    assert answer["nearest"]["checked"] is True
+    assert answer["nearest"]["score"] == 0.3
+
+
+def test_a_failed_check_falls_back_to_the_search(evaluated: DataLayout) -> None:
+    """When Gemini is down, the search's own answer is given, marked unchecked."""
+    nm_id, color = base_card(evaluated)
+    checker = ChoosyChecker({}, fails=True)
+
+    with serve(evaluated.root, checker=checker) as client:
+        answer = upload(client, color).json()
+
+    assert answer["verdict"] == "found"
+    assert answer["matches"][0]["card"]["nm_id"] == nm_id
+    assert answer["matches"][0]["checked"] is False

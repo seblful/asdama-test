@@ -26,8 +26,9 @@ class PhotoFinder:
     """Answer what a photo shows, one photo at a time.
 
     Args:
-        searcher: The models and the index of the test base.
-        thresholds: Where a match starts and how far ahead it must be to be exact.
+        searcher: The models, the index of the test base and the checker.
+        thresholds: Where a match starts and how far ahead it must be to be exact,
+            for the search's scores and for the checker's chances.
         catalog: The cards the answers show.
     """
 
@@ -49,10 +50,13 @@ class PhotoFinder:
         verdict = result.verdict
         ranking = result.main.ranking
         nearest = ranking[0] if verdict is PhotoVerdict.NOT_FOUND and ranking else None
+        checked = result.main.checked
+        check = self.thresholds.checked
         log.info(
             "photo searched",
             verdict=verdict.value,
             toys=len(result.answers),
+            checked=checked,
             elapsed_ms=elapsed_ms,
         )
 
@@ -61,9 +65,11 @@ class PhotoFinder:
 
         return SearchAnswer(
             verdict=verdict,
-            matches=[self._match(c) for c in result.main.decision.candidates],
+            matches=[
+                self._match(c, checked=checked) for c in result.main.decision.candidates
+            ],
             box=box(result.main.box),
-            nearest=self._match(nearest) if nearest else None,
+            nearest=self._match(nearest, checked=checked) if nearest else None,
             others=[
                 OtherToy(
                     verdict=toy.decision.verdict,
@@ -76,6 +82,8 @@ class PhotoFinder:
             boxes=[_relative(found, photo.size) for found in result.boxes],
             accept=self.thresholds.accept,
             margin=self.thresholds.margin,
+            check_accept=check.accept if check else None,
+            check_margin=check.margin if check else None,
             elapsed_ms=elapsed_ms,
         )
 
@@ -86,7 +94,9 @@ class PhotoFinder:
         takes seconds that a person waiting for an answer would otherwise see.
         """
         with self._lock:
-            self.searcher.search(Image.new("RGB", (64, 64), "white"), self.thresholds)
+            # No check: warming up the GPU should not cost a call to Gemini.
+            blank = Image.new("RGB", (64, 64), "white")
+            self.searcher.search(blank, self.thresholds, check=False)
 
     def find_upload(self, upload: BinaryIO) -> SearchAnswer:
         """Search for the toy in an uploaded file.
@@ -101,9 +111,9 @@ class PhotoFinder:
             raise UnreadablePhotoError(str(error)) from error
         return self.find(photo)
 
-    def _match(self, candidate: Candidate) -> Match:
+    def _match(self, candidate: Candidate, *, checked: bool = False) -> Match:
         card = self.catalog.card(candidate.nm_id)
-        return Match(card=card, score=round(candidate.score, 4))
+        return Match(card=card, score=round(candidate.score, 4), checked=checked)
 
 
 def _relative(box: Box, size: tuple[int, int]) -> ToyBox:

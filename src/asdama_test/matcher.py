@@ -26,16 +26,19 @@ class Candidate:
 
 @dataclass(frozen=True)
 class Thresholds:
-    """Decision thresholds on cosine similarity.
+    """Decision thresholds on the search's scores, and on the checker's chances.
 
     Args:
         accept: Lowest best-card score that counts as a match at all.
         margin: Lead over the runner-up that makes the best card the exact match;
             cards closer to the best than this are indistinguishable from it.
+        checked: The same two thresholds for cards a checker rescored with the
+            chance that each is the photo's product; None when nothing is checked.
     """
 
     accept: float
     margin: float
+    checked: Thresholds | None = None
 
 
 @dataclass(frozen=True)

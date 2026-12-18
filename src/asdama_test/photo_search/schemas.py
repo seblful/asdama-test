@@ -11,7 +11,14 @@ class Match(BaseModel):
     """A card the photo may show, and how closely."""
 
     card: CatalogCard
-    score: float = Field(description="Similarity corrected with CSLS; higher is closer")
+    score: float = Field(
+        description="Similarity corrected with CSLS, or when checked the chance from "
+        "0 to 1 that the card is the photo's product; higher is closer"
+    )
+    checked: bool = Field(
+        default=False,
+        description="The score is the Gemini decision model's chance, not a similarity",
+    )
 
 
 class ToyBox(BaseModel):
@@ -53,6 +60,14 @@ class SearchAnswer(BaseModel):
         description="Where the other toys are that match no card of the test base"
     )
     boxes: list[ToyBox] = Field(description="The toys found, most confident first")
-    accept: float = Field(description="Lowest score counted as found")
+    accept: float = Field(description="Lowest similarity counted as found")
     margin: float = Field(description="Lead over the runner-up for an exact match")
+    check_accept: float | None = Field(
+        default=None,
+        description="Lowest checked chance counted as found; None without thresholds "
+        "for the check",
+    )
+    check_margin: float | None = Field(
+        default=None, description="Lead in checked chance for an exact match"
+    )
     elapsed_ms: int = Field(description="Time the search took, models already loaded")

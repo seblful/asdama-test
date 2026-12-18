@@ -1,5 +1,6 @@
 """Tests for finding the toys of a photo in the catalog index."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -19,9 +20,16 @@ from asdama_test.search import (
     ToyAnswer,
     ToyRanking,
     answer,
+    checked,
 )
 from asdama_test.vision import PhotoEncoder, ToyDetector
-from tests.fakes import ColorEmbedder, HalvesDetector, make_card, save_photo
+from tests.fakes import (
+    ChoosyChecker,
+    ColorEmbedder,
+    HalvesDetector,
+    make_card,
+    save_photo,
+)
 
 RED, BLUE, GREEN = (255, 0, 0), (0, 0, 255), (0, 255, 0)
 LOOSE = Thresholds(0, 0.1)
@@ -264,3 +272,113 @@ def test_a_probe_for_another_model_is_refused(searcher: Searcher) -> None:
 
     with pytest.raises(ValueError, match="retrain"):
         Searcher(searcher.encoder, searcher.index, probe)
+
+
+CHECKED = Thresholds(0, 0.1, Thresholds(0.9, 0.1))
+
+
+def ranked_photo(*scores: tuple[int, float]) -> PhotoRanking:
+    """Return a photo ranked as a whole, with no toys detected."""
+    ranking = tuple(Candidate(nm_id, score) for nm_id, score in scores)
+    return PhotoRanking(ToyRanking(None, ranking), (), (), detector_ran=False)
+
+
+def test_checked_ranks_the_best_cards_by_chance() -> None:
+    """The checker's chances replace the similarities of the cards it was asked."""
+    photo = ranked_photo((1, 0.8), (2, 0.7), (3, 0.6), (4, 0.5))
+
+    rescored = checked(photo, [0.1, 0.95, 0.3])
+
+    assert rescored.main.checked
+    assert rescored.main.ranking == (
+        Candidate(2, 0.95),
+        Candidate(3, 0.3),
+        Candidate(1, 0.1),
+    )
+
+
+@pytest.mark.parametrize(
+    ("chances", "verdict"),
+    [
+        ((0.95, 0.2), PhotoVerdict.FOUND),
+        ((0.95, 0.9), PhotoVerdict.AMBIGUOUS),
+        ((0.6, 0.2), PhotoVerdict.NOT_FOUND),
+    ],
+    ids=["sure", "torn", "unsure"],
+)
+def test_checked_cards_are_decided_by_their_own_thresholds(
+    chances: tuple[float, float], verdict: PhotoVerdict
+) -> None:
+    """Chances meet the checker's thresholds, whatever the search's would say."""
+    photo = checked(ranked_photo((1, 0.8), (2, 0.1)), chances)
+
+    result = answer(photo, CHECKED)
+
+    assert result.verdict is verdict
+    assert result.main.checked
+
+
+def test_checked_cards_need_thresholds_for_chances() -> None:
+    """Deciding chances by similarity thresholds is a mistake, not a quiet answer."""
+    photo = checked(ranked_photo((1, 0.8)), [0.95])
+
+    with pytest.raises(ValueError, match="thresholds for the chances"):
+        answer(photo, LOOSE)
+
+
+def test_searcher_has_the_checker_decide_the_main_toy(tmp_path: Path) -> None:
+    """The checker can overrule the search: the blue card is its pick for a red toy."""
+    checker = ChoosyChecker({2: 0.97, 1: 0.2})
+    searcher = replace(searcher_with(tmp_path, None), checker=checker)
+
+    result = searcher.search(Image.new("RGB", (40, 20), RED), CHECKED)
+
+    assert checker.asked == [(1, 2)]
+    assert result.verdict is PhotoVerdict.FOUND
+    assert [c.nm_id for c in result.main.decision.candidates] == [2]
+
+
+def test_searcher_answers_alone_when_the_checker_fails(tmp_path: Path) -> None:
+    """A failed check leaves the search's own ranking and thresholds to answer."""
+    checker = ChoosyChecker({}, fails=True)
+    searcher = replace(searcher_with(tmp_path, None), checker=checker)
+
+    result = searcher.search(Image.new("RGB", (40, 20), RED), CHECKED)
+
+    assert not result.main.checked
+    assert [c.nm_id for c in result.main.decision.candidates] == [1]
+
+
+def test_searcher_can_search_without_the_check(tmp_path: Path) -> None:
+    """Warming up asks the checker nothing."""
+    checker = ChoosyChecker({1: 0.97})
+    searcher = replace(searcher_with(tmp_path, None), checker=checker)
+
+    searcher.search(Image.new("RGB", (40, 20), RED), CHECKED, check=False)
+
+    assert checker.asked == []
+
+
+def test_another_toy_cannot_bring_back_a_card_the_checker_turned_down() -> None:
+    """A box matched by similarity alone does not overrule the checker on its card."""
+    left, right = (0, 0, 10, 10), (10, 0, 20, 10)
+    main = ToyRanking(left, (Candidate(1, 0.8), Candidate(2, 0.5)))
+    same = ToyRanking(right, (Candidate(1, 0.9), Candidate(2, 0.4)))
+    photo = PhotoRanking(main, (same,), (left, right), detector_ran=True)
+
+    result = answer(checked(photo, [0.2, 0.1]), CHECKED)
+
+    assert result.verdict is PhotoVerdict.NOT_FOUND
+    assert result.answers == ()
+
+
+def test_another_toy_of_a_card_not_judged_is_still_answered() -> None:
+    """A second purchase, matching a card the checker was not asked about, stays."""
+    left, right = (0, 0, 10, 10), (10, 0, 20, 10)
+    main = ToyRanking(left, (Candidate(1, 0.8), Candidate(2, 0.5)))
+    other = ToyRanking(right, (Candidate(3, 0.9), Candidate(2, 0.4)))
+    photo = PhotoRanking(main, (other,), (left, right), detector_ran=True)
+
+    result = answer(checked(photo, [0.95, 0.1]), CHECKED)
+
+    assert [toy.decision.candidates[0].nm_id for toy in result.answers] == [1, 3]

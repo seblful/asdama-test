@@ -13,7 +13,7 @@ photos with no toy to recognise, which must find nothing.
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -164,7 +164,9 @@ def report(ranked: Sequence[RankedQuery], thresholds: Thresholds) -> Report:
     )
 
 
-def calibrate(ranked: Sequence[RankedQuery]) -> Thresholds:
+def calibrate(
+    ranked: Sequence[RankedQuery], base: Thresholds | None = None
+) -> Thresholds:
     """Return the thresholds that answer the calibration photos best.
 
     Acceptance levels are tried halfway between the queries' best scores, which
@@ -173,10 +175,23 @@ def calibrate(ranked: Sequence[RankedQuery]) -> Thresholds:
     equally good at this sample size; of those the widest margin is taken, since
     three cards that include the right one mislead less than one wrong card, and
     then the middle acceptance level.
+
+    Args:
+        ranked: The calibration queries with their rankings.
+        base: The search's thresholds, already calibrated; given, only the
+            thresholds on the checked chances are tuned, from the checked queries.
     """
-    tops = np.unique([r.ranking[0].score for r in ranked if r.ranking])
+    tops = np.unique(
+        [
+            r.ranking[0].score
+            for r in ranked
+            if r.ranking and (base is None or r.ranked.main.checked)
+        ]
+    )
     accepts = np.convolve(tops, [0.5, 0.5], mode="valid") if len(tops) > 1 else tops
-    grid = [Thresholds(round(float(a), 4), float(m)) for a in accepts for m in _MARGINS]
+    grid = [
+        _tuned(round(float(a), 4), float(m), base) for a in accepts for m in _MARGINS
+    ]
     scores = [report(ranked, thresholds).score for thresholds in grid]
     good = [
         t for t, s in zip(grid, scores, strict=True) if s >= max(scores) - _TOLERANCE
@@ -184,6 +199,13 @@ def calibrate(ranked: Sequence[RankedQuery]) -> Thresholds:
     widest = max(t.margin for t in good)
     candidates = [t for t in good if t.margin == widest]
     return candidates[len(candidates) // 2]
+
+
+def _tuned(accept: float, margin: float, base: Thresholds | None) -> Thresholds:
+    """Return the thresholds to try: the search's, or the base's with these checked."""
+    if base is None:
+        return Thresholds(accept, margin)
+    return Thresholds(base.accept, base.margin, Thresholds(accept, margin))
 
 
 @dataclass(frozen=True)
@@ -369,6 +391,8 @@ class Evaluation:
         thresholds: What the calibration photos chose.
         no_toy: Labelled photos with no toy to recognise.
         crowded: Labelled photos of base cards with other toys beside them.
+        searched: The test photos as the search alone ranked them, when a checker
+            rescored the rankings above; None without a checker.
     """
 
     calibration: list[RankedQuery]
@@ -376,6 +400,7 @@ class Evaluation:
     thresholds: Thresholds
     no_toy: list[RankedQuery]
     crowded: list[RankedQuery]
+    searched: list[RankedQuery] | None = None
 
     def edges(self, thresholds: Thresholds | None = None) -> EdgeReport:
         """Return how the test answers cope with several toys and with none."""
@@ -391,6 +416,10 @@ def evaluate_split(
 ) -> Evaluation:
     """Rank both parts of the split and calibrate the thresholds on the first.
 
+    With a checker, the search's thresholds are calibrated first, on its own
+    rankings; the checker then rescores every photo's best cards, and the thresholds
+    on its chances are calibrated on the same calibration photos.
+
     Args:
         searcher: Searches the split's base.
         split: The labelled query photos.
@@ -403,7 +432,33 @@ def evaluate_split(
     calibration, test = (rank_queries(searcher, root, part, labels) for part in parts)
     no_toy = rank_queries(searcher, root, blank_queries(labels), labels)
     crowded = rank_queries(searcher, root, crowded_queries(split, labels), labels)
-    return Evaluation(calibration, test, calibrate(calibration), no_toy, crowded)
+    thresholds = calibrate(calibration)
+    if searcher.checker is None:
+        return Evaluation(calibration, test, thresholds, no_toy, crowded)
+    searched = test
+    calibration, test, no_toy, crowded = (
+        check_queries(searcher, root, part)
+        for part in (calibration, test, no_toy, crowded)
+    )
+    thresholds = calibrate(calibration, base=thresholds)
+    return Evaluation(calibration, test, thresholds, no_toy, crowded, searched)
+
+
+def check_queries(
+    searcher: Searcher, root: Path, ranked: Sequence[RankedQuery]
+) -> list[RankedQuery]:
+    """Have the searcher's checker rescore every query's best cards.
+
+    Args:
+        searcher: Holds the checker.
+        root: The data directory the query paths are relative to.
+        ranked: The queries as the search ranked them.
+    """
+    photos = [root / r.query.photo for r in ranked]
+    rankings = searcher.check_all(photos, [r.ranked for r in ranked])
+    unchecked = sum(not k.main.checked for k in rankings)
+    log.info("cards checked", photos=len(ranked), unchecked=unchecked)
+    return [replace(r, ranked=k) for r, k in zip(ranked, rankings, strict=True)]
 
 
 @dataclass(frozen=True)

@@ -91,8 +91,10 @@ export const PhotoVerdict = {
  */
 export interface Match {
   card: CatalogCard;
-  /** Similarity corrected with CSLS; higher is closer */
+  /** Similarity corrected with CSLS, or when checked the chance from 0 to 1 that the card is the photo's product; higher is closer */
   score: number;
+  /** The score is the Gemini decision model's chance, not a similarity */
+  checked?: boolean;
 }
 
 /**
@@ -147,10 +149,14 @@ export interface SearchAnswer {
   unmatched: ToyBox[];
   /** The toys found, most confident first */
   boxes: ToyBox[];
-  /** Lowest score counted as found */
+  /** Lowest similarity counted as found */
   accept: number;
   /** Lead over the runner-up for an exact match */
   margin: number;
+  /** Lowest checked chance counted as found; None without thresholds for the check */
+  check_accept?: number | null;
+  /** Lead in checked chance for an exact match */
+  check_margin?: number | null;
   /** Time the search took, models already loaded */
   elapsed_ms: number;
 }
@@ -218,6 +224,14 @@ export interface EvaluationSummary {
   margin: number;
   /** Mean of the found and the rejected rates */
   score: number;
+  /** The decision model that checked the best cards; None if none did */
+  checker?: string | null;
+  /** Lowest checked chance counted as found */
+  check_accept?: number | null;
+  /** Lead in chance over the runner-up for an exact match */
+  check_margin?: number | null;
+  /** The score of the search alone, before the check */
+  search_score?: number | null;
   /** Photos of several toys and of none; None without labels */
   edges: EdgeSummary | null;
 }
