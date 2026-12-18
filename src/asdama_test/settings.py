@@ -114,7 +114,7 @@ class CheckSettings(BaseModel):
         description="Seconds to wait for Gemini before answering from the search alone",
     )
     accept: float = Field(
-        default=0.899,
+        default=0.968,
         ge=0,
         le=1,
         description="Lowest chance that the best checked card is the photo's product",
