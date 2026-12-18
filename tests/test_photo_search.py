@@ -144,7 +144,7 @@ def test_a_photo_too_murky_to_make_out_is_told_so(
 def test_checked_answer_shows_the_checkers_chance(evaluated: DataLayout) -> None:
     """With a checker, the card it is sure of is the answer, scored by its chance."""
     nm_id, color = base_card(evaluated)
-    checker = ChoosyChecker({nm_id: 0.97})
+    checker = ChoosyChecker({nm_id: 0.99})
 
     with serve(evaluated.root, checker=checker) as client:
         answer = upload(client, color).json()
@@ -152,10 +152,10 @@ def test_checked_answer_shows_the_checkers_chance(evaluated: DataLayout) -> None
     assert checker.asked, "the checker was never asked"
     assert answer["verdict"] == "found"
     assert answer["matches"] == [
-        {**answer["matches"][0], "score": 0.97, "checked": True},
+        {**answer["matches"][0], "score": 0.99, "checked": True},
     ]
     assert answer["matches"][0]["card"]["nm_id"] == nm_id
-    assert (answer["check_accept"], answer["check_margin"]) == (0.969, 0.1)
+    assert (answer["check_accept"], answer["check_margin"]) == (0.9743, 0.1)
 
 
 def test_a_card_the_checker_doubts_is_not_shown(evaluated: DataLayout) -> None:

@@ -45,12 +45,12 @@ class ModelSettings(BaseModel):
         description="Hugging Face image embedding model",
     )
     clarity: str = Field(
-        default="data/models/clarity.json",
+        default="data/models/clarity-siglip2-so400m-patch14-384-ozon-wb-b4-20261218-1819.json",
         description="Probe that tells a photo whose toy cannot be made out, from "
         "`train-clarity`; without it such photos are reported as not found",
     )
     adapter: str = Field(
-        default="data/models/siglip2-so400m-patch14-384-ozon-b4.safetensors",
+        default="data/models/siglip2-so400m-patch14-384-ozon-wb-b4-20261218-1819.safetensors",
         description="Fine-tuned last blocks of the embedder, from `finetune`; the base "
         "model is used when the file is missing or the value empty",
     )
@@ -73,13 +73,13 @@ class MatchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     accept: float = Field(
-        default=0.427,
+        default=0.2045,
         ge=-4,
         le=4,
         description="Lowest best-card score (CSLS-corrected) counted as found",
     )
     margin: float = Field(
-        default=0.1,
+        default=0.095,
         ge=0,
         le=2,
         description="Lead over the runner-up that makes a match exact",
@@ -115,7 +115,7 @@ class CheckSettings(BaseModel):
         description="Seconds to wait for Gemini before answering from the search alone",
     )
     accept: float = Field(
-        default=0.969,
+        default=0.9743,
         ge=0,
         le=1,
         description="Lowest chance that the best checked card is the photo's product",
