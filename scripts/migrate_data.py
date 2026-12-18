@@ -112,6 +112,8 @@ def main() -> None:
     for old, new in MOVES:
         move(data, old, new, dry_run=dry_run)
     move_card_json(data, dry_run=dry_run)
+    for path in sorted((data / "models").glob("ozon-boxes-*.json")):
+        move(data, f"models/{path.name}", f"cache/{path.name}", dry_run=dry_run)
     results = data / "results"
     for name in ("evaluation-", "evaluation_"):
         for path in sorted(results.glob(f"{name}*")):
