@@ -6,10 +6,11 @@ Run it on a GPU machine from the repository root; Ultralytics is needed only her
         --with torch==2.15.0 --with git+https://github.com/ultralytics/CLIP.git \\
         python scripts/train_detector.py
 
-It reads data/ozon/boxes.jsonl, the Ozon photos with their checked toy boxes split by
-toy like the embedder's fine-tuning, writes a YOLO dataset under data/cache/, and
-exports the trained detector to data/models/yoloe-26s-toy.torchscript, which the
-search loads with plain PyTorch.
+It reads the checked toy boxes, data/ozon/boxes.jsonl and data/wildberries/boxes.jsonl,
+holds out the toys data/splits/training.json holds out, writes a YOLO dataset under
+data/cache/, and exports the trained detector to data/models/yoloe-26s-toy.torchscript,
+which the search loads with plain PyTorch. Only Wildberries photos of the training set
+may train it, so the evaluation's photos never do.
 """
 
 import argparse
@@ -23,6 +24,8 @@ from ultralytics.models.yolo.yoloe import (  # ty: ignore[import-not-found]
     YOLOEPETrainer,
 )
 
+from asdama_test.training_set import boxed_rows, detector_parts
+
 # The detection head is built from its config and takes the released weights, which
 # exist only with the segmentation head.
 CONFIG = "yoloe-26s.yaml"
@@ -33,26 +36,25 @@ def build_dataset(data: Path, out: Path) -> Path:
     """Write the YOLO dataset of the checked boxes and return its YAML file.
 
     Args:
-        data: The data folder, holding ozon/boxes.jsonl and the Ozon photos.
+        data: The data folder, holding the boxes, the photos and the training set.
         out: Where the dataset goes; rebuilt from scratch.
     """
     shutil.rmtree(out, ignore_errors=True)
-    rows = [
-        json.loads(line)
-        for line in (data / "ozon" / "boxes.jsonl").read_text("utf-8").splitlines()
-    ]
-    for row in rows:
-        split = row["split"]
-        source = data / row["photo"]
-        name = row["photo"].replace("/", "_")
+    sides = detector_parts(data)
+    for row in boxed_rows(data):
+        split = sides.get(row.photo)
+        if split is None:
+            continue
+        source = data / row.photo
+        name = row.photo.replace("/", "_")
         image = out / "images" / split / name
         image.parent.mkdir(parents=True, exist_ok=True)
         os.link(source, image)
-        width, height = row["size"]
+        width, height = row.size
         lines = [
             f"0 {(x0 + x1) / 2 / width:.6f} {(y0 + y1) / 2 / height:.6f} "
             f"{(x1 - x0) / width:.6f} {(y1 - y0) / height:.6f}"
-            for x0, y0, x1, y1 in row["boxes"]
+            for x0, y0, x1, y1 in row.boxes
         ]
         label = (out / "labels" / split / name).with_suffix(".txt")
         label.parent.mkdir(parents=True, exist_ok=True)

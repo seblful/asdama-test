@@ -6,21 +6,24 @@ sharing reviews or a title with them, since those are the same toy in another
 colour or set. Buyer photos of the remaining Wildberries toys may train, once a
 label confirms they show the card the buyer received. A buyer posting one photo
 under several reviews would leak it across the line, so photos are compared by
-fingerprint too. Whole toys, never single photos, are held out for validation.
+fingerprint too. Whole toys, never single photos, are held out for validation, and
+each toy's side follows from a hash of its name, so adding toys moves no other toy.
 """
 
+import hashlib
 import random
+import re
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict
 
-from asdama_test.dataset import Card, Review
+from asdama_test.dataset import Card, Review, read_jsonl
 from asdama_test.images import same_photo
-from asdama_test.labels import PhotoLabel
+from asdama_test.labels import PhotoLabel, read_labels
 from asdama_test.logging import get_logger
 from asdama_test.ozon import OzonLayout, OzonProduct
 from asdama_test.split import Split
@@ -32,6 +35,18 @@ TrainingPart = Literal["train", "val"]
 
 # A buyer posting several photos of one card adds little past this many.
 PER_CARD: Final = 10
+
+_GALLERY_PHOTO: Final = re.compile(r"ozon/photos/products/(\d+)/")
+
+# Ozon names a toy's colour or edition at the end of its title; without them the
+# listings of one figure share a stem.
+_VARIANT_WORD: Final = re.compile(
+    # Russian on purpose: the titles are Russian, so the letters are Cyrillic.
+    r"\d+|(?:син|красн|зел[её]н|ж[её]лт|ч[её]рн|бел|золот|золотист|серебрист|розов"
+    r"|фиолетов|оранжев|голуб|сер|коричнев|бирюзов|радужн|прозрачн|разноцветн)"  # noqa: RUF001
+    r"(?:ый|ий|ая|яя|ое|ее|ые|ие|ой)|blue|red|green|yellow|black|white|gold|silver"  # noqa: RUF001
+    r"|pink|purple|orange|gr[ae]y"
+)
 
 
 class TrainingPhoto(BaseModel):
@@ -214,21 +229,28 @@ def drop_reposts(
     return kept, dropped
 
 
+def stable_fraction(name: str, seed: int) -> float:
+    """Return a number in [0, 1) that depends only on the name and the seed."""
+    digest = hashlib.sha256(f"{seed}:{name}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
 def hold_out_toys(sizes: Mapping[str, int], share: float, seed: int) -> set[str]:
     """Pick whole toys to validate on until they hold about `share` of the photos.
 
-    A toy that would take validation past twice its share is skipped, so one big
-    toy cannot swallow it; at least one toy stays on each side.
+    For marketplaces with few toys, where a fixed cut could hold out none or most of
+    the photos. Toys are taken in hash order; a toy that would take validation past
+    one and a half times its share is skipped, so one big toy cannot swallow it; at
+    least one toy stays on each side.
     """
-    toys = sorted(sizes)
-    random.Random(seed).shuffle(toys)
+    toys = sorted(sizes, key=lambda name: stable_fraction(name, seed))
     target = share * sum(sizes.values())
     held: set[str] = set()
     count = 0
     for name in toys:
         if count >= target:
             break
-        if count + sizes[name] <= 2 * target and len(held) < len(toys) - 1:
+        if count + sizes[name] <= 1.5 * target and len(held) < len(toys) - 1:
             held.add(name)
             count += sizes[name]
     if not held and len(toys) > 1:
@@ -282,18 +304,93 @@ def training_products(
     return sorted(toys, key=lambda toy: toy.key)
 
 
-def split_products(
-    products: Sequence[TrainingProduct], holdout: float, seed: int
-) -> tuple[list[TrainingProduct], list[TrainingProduct]]:
-    """Hold out whole toys, so validation sees toys training never did."""
-    shuffled = list(products)
-    random.Random(seed).shuffle(shuffled)
-    cut = max(1, round(len(shuffled) * holdout))
-    return shuffled[cut:], shuffled[:cut]
+def title_stem(title: str) -> str:
+    """Return the title without the colour and number words that name a variant."""
+    words = title.lower().split()
+    return " ".join(word for word in words if not _VARIANT_WORD.fullmatch(word))
+
+
+def ozon_toy_groups(products: Sequence[OzonProduct]) -> dict[int, str]:
+    """Map each Ozon product to its toy: products sharing a title stem are one toy.
+
+    Colours and numbered editions of one figure are separate products to match, but
+    one toy to hold out, or a colour in training would leak into validation.
+    """
+    parent: dict[str, str] = {}
+
+    def find(node: str) -> str:
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    for product in products:
+        parent[find(f"sku:{product.sku}")] = find("stem:" + title_stem(product.title))
+    members: dict[str, list[int]] = defaultdict(list)
+    for product in products:
+        members[find(f"sku:{product.sku}")].append(product.sku)
+    return {sku: f"ozon:{min(group)}" for group in members.values() for sku in group}
+
+
+def ozon_held_out(toys: Collection[str], share: float, seed: int) -> set[str]:
+    """Return the Ozon toys to validate on: each whose hash falls under the share.
+
+    Ozon has a couple of hundred toys, enough for a fixed cut, which keeps every
+    toy on its side however many toys are added later.
+    """
+    held = {name for name in toys if stable_fraction(name, seed) < share}
+    if not held and len(toys) > 1:
+        held.add(min(toys, key=lambda name: stable_fraction(name, seed)))
+    return held
+
+
+def ozon_parts(
+    chosen: TrainingSet, toy_of: Mapping[int, str]
+) -> dict[int, TrainingPart]:
+    """Return the side of every Ozon product, for models trained on its other photos.
+
+    A product validates when its toy does in the training set, and trains otherwise,
+    so the detector holds out the toys the embedder holds out.
+
+    Args:
+        chosen: The training set, from `make_training_set`.
+        toy_of: Each product's toy, from `ozon_toy_groups`.
+    """
+    val = {p.toy for p in chosen.photos if p.source == "ozon" and p.part == "val"}
+    return {sku: "val" if toy in val else "train" for sku, toy in toy_of.items()}
+
+
+def negative_galleries(
+    layout: OzonLayout,
+    products: Sequence[OzonProduct],
+    toy_of: Mapping[int, str],
+    used_toys: Collection[str],
+) -> list[tuple[Path, ...]]:
+    """Return the first gallery photo of each Ozon toy no buyer photo shows.
+
+    They match no buyer photo, so they serve as extra wrong answers. A toy that
+    trains or validates is skipped: its other listings would be wrong answers that
+    are in fact right.
+
+    Args:
+        layout: Where the Ozon photos are.
+        products: Every Ozon product.
+        toy_of: Each product's toy, from `ozon_toy_groups`.
+        used_toys: The toys of the training set.
+    """
+    first: dict[str, Path] = {}
+    for product in sorted(products, key=lambda p: p.sku):
+        toy = toy_of[product.sku]
+        photos = layout.product_photos(product)
+        if toy not in used_toys and photos and toy not in first:
+            first[toy] = photos[0]
+    return [(photo,) for _, photo in sorted(first.items())]
 
 
 def make_training_set(
     ozon_toys: Sequence[TrainingProduct],
+    ozon_toy: Mapping[int, str],
     data: Path,
     wildberries: Sequence[tuple[str, int, str]],
     exclusions: Exclusions,
@@ -306,8 +403,8 @@ def make_training_set(
     """Split Ozon and Wildberries photos into training and validation by toy.
 
     Args:
-        ozon_toys: The labelled Ozon toys, held out as the embedder's fine-tuning
-            holds them out, so its validation stays the same.
+        ozon_toys: The labelled Ozon products.
+        ozon_toy: The toy of each Ozon product, from `ozon_toy_groups`.
         data: The data folder, which stored paths are relative to.
         wildberries: The Wildberries photos that may train, from
             `wildberries_photos`.
@@ -317,15 +414,14 @@ def make_training_set(
         holdout: Share of toys, or of photos for Wildberries, kept for validation.
         seed: Makes the choice reproducible.
     """
-    _, held_ozon = split_products(ozon_toys, holdout, seed)
-    held = {toy.key for toy in held_ozon}
+    held = ozon_held_out({ozon_toy[toy.key] for toy in ozon_toys}, holdout, seed)
     photos = [
         TrainingPhoto(
             photo=path.relative_to(data).as_posix(),
             source="ozon",
             product=toy.key,
-            toy=f"ozon:{toy.key}",
-            part="val" if toy.key in held else "train",
+            toy=ozon_toy[toy.key],
+            part="val" if ozon_toy[toy.key] in held else "train",
         )
         for toy in ozon_toys
         for path in toy.buyer
@@ -391,3 +487,65 @@ def products_by_part(
         buyer = tuple(sorted(data / photo.photo for photo in photos))
         parts[sides.pop()].append(TrainingProduct(key, buyer, gallery, source))
     return parts["train"], parts["val"]
+
+
+class BoxedPhoto(BaseModel):
+    """A photo with a checked box around every toy on it.
+
+    Args:
+        photo: Path relative to the data folder.
+        kind: `buyer` for a review photo, `card` for a gallery photo.
+        size: Width and height the boxes refer to.
+        boxes: One x0, y0, x1, y1 box per toy; none when the photo shows no toy.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    photo: str
+    kind: Literal["buyer", "card"]
+    size: tuple[int, int]
+    boxes: tuple[tuple[float, float, float, float], ...]
+
+
+def boxed_rows(data: Path) -> list[BoxedPhoto]:
+    """Return every checked photo of toy boxes, from both marketplaces.
+
+    Args:
+        data: The data folder, holding `ozon/boxes.jsonl` and maybe
+            `wildberries/boxes.jsonl`.
+    """
+    rows: list[BoxedPhoto] = []
+    for market in ("ozon", "wildberries"):
+        path = data / market / "boxes.jsonl"
+        if path.exists():
+            rows += read_jsonl(path, BoxedPhoto)
+    return rows
+
+
+def detector_parts(data: Path) -> dict[str, TrainingPart]:
+    """Return the side of every boxed photo; a photo with no side stays out.
+
+    An Ozon photo, buyer's or gallery's, takes the side of its product's toy in the
+    training set, so the detector holds out the toys the embedder holds out. A
+    Wildberries photo takes its own side, and one outside the training set has none,
+    so the evaluation's photos never train the detector.
+
+    Args:
+        data: The data folder.
+    """
+    chosen = TrainingSet.load(data / "splits" / "training.json")
+    ozon = OzonLayout(data)
+    parts = ozon_parts(chosen, ozon_toy_groups(read_jsonl(ozon.products, OzonProduct)))
+    received = {
+        photo: label.product for photo, label in read_labels(ozon.labels).items()
+    }
+    sides: dict[str, TrainingPart] = {
+        p.photo: p.part for p in chosen.photos if p.source == "wildberries"
+    }
+    for row in boxed_rows(data):
+        photo = row.photo
+        card = _GALLERY_PHOTO.match(photo)
+        sku = int(card.group(1)) if card else received.get(photo)
+        if sku is not None and sku in parts:
+            sides[photo] = parts[sku]
+    return sides

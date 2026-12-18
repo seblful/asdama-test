@@ -1,12 +1,14 @@
 """Tests for choosing the photos that train and validate, apart from the evaluation."""
 
 import io
+import json
 import random
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
+from asdama_test.dataset import write_jsonl
 from asdama_test.images import fingerprint, same_photo
 from asdama_test.labels import PhotoLabel
 from asdama_test.ozon import OzonLayout, OzonProduct
@@ -18,11 +20,16 @@ from asdama_test.training_set import (
     TrainingPhoto,
     TrainingProduct,
     TrainingSet,
+    detector_parts,
     drop_reposts,
     hold_out_toys,
     make_training_set,
+    negative_galleries,
+    ozon_held_out,
+    ozon_parts,
+    ozon_toy_groups,
     products_by_part,
-    split_products,
+    title_stem,
     toy_groups,
     training_products,
     wildberries_photos,
@@ -165,19 +172,26 @@ def test_no_toy_trains_and_validates(tmp_path: Path) -> None:
     names = [f"ozon/{key}.webp" for key in range(20)] + [p for p, _, _ in wildberries]
     prints = {name: random.Random(name).getrandbits(64) for name in names}
 
+    # Pairs of products are one toy, as two colours of one figure.
+    ozon_toy = {key: f"ozon:{key // 2}" for key in range(20)}
+
     chosen = make_training_set(
-        ozon, tmp_path, wildberries, excluded, ["wildberries:1"], prints, holdout=0.2
+        ozon,
+        ozon_toy,
+        tmp_path,
+        wildberries,
+        excluded,
+        ["wildberries:1"],
+        prints,
+        holdout=0.2,
     )
 
     parts: dict[str, set[str]] = {}
     for photo in chosen.photos:
         parts.setdefault(photo.toy, set()).add(photo.part)
     assert all(len(sides) == 1 for sides in parts.values())
-    _, held = split_products(ozon, 0.2, 0)
-    ozon_val = {
-        p.product for p in chosen.photos if p.source == "ozon" and p.part == "val"
-    }
-    assert ozon_val == {toy.key for toy in held}
+    ozon_val = {p.toy for p in chosen.photos if p.source == "ozon" and p.part == "val"}
+    assert ozon_val == ozon_held_out(set(ozon_toy.values()), 0.2, 0)
     assert chosen.photos[0].photo == "ozon/0.webp"
 
 
@@ -242,14 +256,66 @@ def test_products_of_one_title_are_one_toy(tmp_path: Path) -> None:
     assert len(toy.gallery) == 2
 
 
-def test_split_holds_out_whole_toys() -> None:
-    """No toy is on both sides, and the held-out share is as asked."""
-    toys = [TrainingProduct(key, (), ()) for key in range(20)]
+def test_adding_ozon_toys_moves_no_other_toy() -> None:
+    """Each toy's side depends on its name alone, near the asked share."""
+    toys = {f"ozon:{key}" for key in range(400)}
+    more = toys | {f"ozon:{key}" for key in range(400, 500)}
 
-    train, held_out = split_products(toys, 0.25, seed=3)
+    held = ozon_held_out(toys, 0.15, seed=0)
 
-    assert len(held_out) == 5
-    assert {t.key for t in train}.isdisjoint({t.key for t in held_out})
+    assert ozon_held_out(more, 0.15, seed=0) & toys == held
+    assert 0.08 < len(held) / len(toys) < 0.22
+
+
+def test_few_toys_are_held_out_in_any_order() -> None:
+    """The greedy choice for few toys does not depend on how they were listed."""
+    sizes = {"big": 60, "a": 10, "b": 8, "c": 7, "d": 15}
+    reordered = dict(reversed(list(sizes.items())))
+
+    assert hold_out_toys(sizes, 0.15, seed=0) == hold_out_toys(reordered, 0.15, 0)
+
+
+def test_colours_and_editions_of_a_figure_are_one_toy() -> None:
+    """Colour and number words drop from the stem; other words stay."""
+    products = [
+        product(1, "Эль гран майя игрушка 3д Синий"),
+        product(2, "Эль гран майя игрушка 3д Золотистая"),
+        product(3, "Сиреноголовый игрушка подвижная siren head"),
+        product(4, "Сиреноголовый игрушка подвижная siren head 6"),
+        product(5, "Белка игрушка"),
+    ]
+
+    toy = ozon_toy_groups(products)
+
+    assert toy[1] == toy[2] == "ozon:1"
+    assert toy[3] == toy[4] == "ozon:3"
+    assert toy[5] == "ozon:5"
+    assert title_stem("Белка игрушка Белая 2") == "белка игрушка"
+
+
+def test_ozon_products_take_their_toys_side() -> None:
+    """A product validates with its toy, and one with no photos trains."""
+    chosen = chosen_photos(
+        ("o/1.webp", "ozon", 1, "val"), ("o/3.webp", "ozon", 3, "train")
+    )
+    toy_of = {1: "ozon:1", 2: "ozon:1", 3: "ozon:3", 4: "ozon:4"}
+
+    parts = ozon_parts(chosen, toy_of)
+
+    assert parts == {1: "val", 2: "val", 3: "train", 4: "train"}
+
+
+def test_wrong_answers_are_toys_no_buyer_photo_shows(tmp_path: Path) -> None:
+    """One gallery photo per unshown toy; toys in the training set are left out."""
+    layout = OzonLayout(tmp_path)
+    products = [product(sku, f"toy {sku}") for sku in (1, 2, 3, 4)]
+    for sku in (1, 2, 3):
+        save_photo(layout.product_photo(sku, 1), (200, 0, 0))
+    toy_of = {1: "ozon:1", 2: "ozon:2", 3: "ozon:2", 4: "ozon:4"}
+
+    unshown = negative_galleries(layout, products, toy_of, {"ozon:1"})
+
+    assert unshown == [(layout.product_photo(2, 1),)]
 
 
 def chosen_photos(*rows: tuple[str, str, int, str]) -> TrainingSet:
@@ -300,3 +366,33 @@ def test_a_product_on_both_sides_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="both trains and validates"):
         products_by_part(chosen, tmp_path, {("wildberries", 1): [tmp_path / "c.webp"]})
+
+
+def test_the_detector_holds_out_what_the_embedder_holds_out(tmp_path: Path) -> None:
+    """Gallery and buyer photos take their toy's side; outside Wildberries stays out."""
+    layout = OzonLayout(tmp_path)
+    write_jsonl(layout.products, [product(1, "дрим синий"), product(2, "дрим белый")])
+    write_jsonl(layout.labels, [label("ozon/b.webp", product=2)])
+    chosen_photos(
+        ("ozon/a.webp", "ozon", 1, "val"), ("w/1.webp", "wildberries", 7, "train")
+    ).save(tmp_path / "splits" / "training.json")
+    box = {"size": [10, 10], "boxes": [[1, 1, 9, 9]]}
+    rows = [
+        {"photo": "ozon/photos/products/2/1.webp", "kind": "card"} | box,
+        {"photo": "ozon/b.webp", "kind": "buyer"} | box,
+    ]
+    (tmp_path / "ozon" / "boxes.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows), encoding="utf-8"
+    )
+    (tmp_path / "wildberries").mkdir()
+    (tmp_path / "wildberries" / "boxes.jsonl").write_text(
+        json.dumps({"photo": "w/2.webp", "kind": "buyer"} | box), encoding="utf-8"
+    )
+
+    parts = detector_parts(tmp_path)
+
+    assert parts == {
+        "ozon/photos/products/2/1.webp": "val",
+        "ozon/b.webp": "val",
+        "w/1.webp": "train",
+    }

@@ -5,6 +5,7 @@ import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from string import ascii_lowercase
 
 import numpy as np
 from PIL import Image
@@ -160,7 +161,9 @@ def write_ozon(data: Path, toys: int) -> OzonLayout:
         [
             OzonProduct(
                 sku=sku,
-                title=f"Игрушка {sku}",
+                # A letter, not just the number, tells the toys apart: numbers name
+                # editions of one toy.
+                title=f"Игрушка {sku} серии {ascii_lowercase[sku % 26]}",
                 category=("Игрушки",),
                 images=("https://ir.ozone.ru/s3/multimedia-1-a/1.jpg",),
                 listed=True,

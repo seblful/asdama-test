@@ -366,6 +366,7 @@ def training_set(
     from asdama_test.training_set import (
         evaluated_toys,
         make_training_set,
+        ozon_toy_groups,
         training_products,
         wildberries_photos,
     )
@@ -390,13 +391,13 @@ def training_set(
     wildberries, excluded = wildberries_photos(
         cards, reviews, photos, labels, evaluation, prints, seed=seed
     )
-    toys = training_products(
-        ozon, read_jsonl(ozon.products, OzonProduct), read_labels(ozon.labels)
-    )
+    ozon_products = read_jsonl(ozon.products, OzonProduct)
+    toys = training_products(ozon, ozon_products, read_labels(ozon.labels))
     for path in (path for toy in toys for path in toy.buyer):
         prints[path.relative_to(layout.root).as_posix()] = fingerprint(load_image(path))
     chosen = make_training_set(
         toys,
+        ozon_toy_groups(ozon_products),
         layout.root,
         wildberries,
         excluded,
