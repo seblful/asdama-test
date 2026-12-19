@@ -1,20 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { useRef, useState } from "react";
-import type { EdgeSummary, EvaluationSummary, Outcome } from "../../api/client";
+import { Link, useNavigate } from "@tanstack/react-router";
+import type { EdgeSummary, EvaluationSummary } from "../../api/client";
 import { formatPercent, formatScore } from "../../lib/format";
-import { SegmentedControl } from "../../ui/SegmentedControl";
 import { StatTile } from "../../ui/StatTile";
-import { StatusIcon } from "../../ui/StatusIcon";
 import { KeyNumbers } from "./KeyNumbers";
 import { OutcomeBars } from "./OutcomeBars";
-import { interleaveByCard } from "./order";
-import { IN_BASE, NOT_IN_BASE, OUTCOMES } from "./outcomes";
-import { PhotoThumb } from "./PhotoThumb";
-import { reviewPhotosQuery, summaryQuery } from "./queries";
-
-// Eight rows of photos at most until asked for all, so the page has an end.
-const FIRST_PHOTOS = 32;
+import { summaryQuery } from "./queries";
 
 /**
  * The three numbers a shop owner asks first: is the toy found, is a toy from
@@ -118,22 +109,15 @@ function EdgeCases({ edges }: { edges: EdgeSummary }) {
   );
 }
 
-/** How the search did on every held-out photo, and each answer to look at. */
+/** How the search did on the held-out photos; each answer is on the search page. */
 export function EvaluationReport() {
   const summary = useQuery(summaryQuery);
-  const photos = useQuery(reviewPhotosQuery);
-  const [outcome, setOutcome] = useState<Outcome | "all">("all");
-  const [expanded, setExpanded] = useState(false);
-  const gallery = useRef<HTMLElement>(null);
+  const navigate = useNavigate();
 
-  if (summary.isError || photos.isError) {
-    return (
-      <p className="text-critical">
-        {(summary.error ?? photos.error)?.message}
-      </p>
-    );
+  if (summary.isError) {
+    return <p className="text-critical">{summary.error.message}</p>;
   }
-  if (summary.isPending || photos.isPending) {
+  if (summary.isPending) {
     return <div className="h-96 animate-pulse rounded-3xl bg-zinc-200/60" />;
   }
   if (summary.data === null) {
@@ -144,17 +128,6 @@ export function EvaluationReport() {
     );
   }
   const totals = summary.data;
-  const counts = (key: Outcome) =>
-    photos.data.filter((photo) => photo.outcome === key).length;
-  const shown = interleaveByCard(photos.data).filter(
-    (photo) => outcome === "all" || photo.outcome === outcome,
-  );
-  const visible = expanded ? shown : shown.slice(0, FIRST_PHOTOS);
-
-  function filter(picked: Outcome | "all") {
-    setOutcome(picked);
-    setExpanded(false);
-  }
 
   return (
     <div className="space-y-12">
@@ -167,19 +140,14 @@ export function EvaluationReport() {
           </h2>
           <p className="text-zinc-500">
             Зелёный — верный ответ, красный — чужая карточка. Нажмите на часть
-            полосы, чтобы увидеть эти фото.
+            полосы, чтобы открыть эти фото на странице «Поиск».
           </p>
         </div>
         <OutcomeBars
           summary={totals}
-          selected={outcome === "all" ? undefined : outcome}
           onSelect={(picked) => {
-            filter(picked ?? "all");
             if (picked) {
-              gallery.current?.scrollIntoView({
-                behavior: "smooth",
-                block: "start",
-              });
+              void navigate({ to: "/", search: { answers: picked } });
             }
           }}
         />
@@ -187,71 +155,6 @@ export function EvaluationReport() {
       </section>
 
       {totals.edges ? <EdgeCases edges={totals.edges} /> : null}
-
-      <section
-        ref={gallery}
-        aria-labelledby="gallery"
-        className="scroll-mt-24 space-y-5"
-      >
-        <div className="space-y-1">
-          <h2 id="gallery" className="text-xl font-semibold tracking-tight">
-            Каждый ответ
-          </h2>
-          <p className="text-zinc-500">
-            Нажмите на фото, чтобы посмотреть ответ программы.
-          </p>
-        </div>
-        <SegmentedControl
-          label="Какие ответы показать"
-          value={outcome}
-          onChange={filter}
-          segments={[
-            { value: "all", label: "Все", count: photos.data.length },
-            ...[...IN_BASE, ...NOT_IN_BASE].map((key) => ({
-              value: key,
-              label: OUTCOMES[key].label,
-              count: counts(key),
-            })),
-          ]}
-        />
-        <ul className="grid grid-cols-4 gap-3 sm:grid-cols-6 lg:grid-cols-8">
-          {visible.map((photo) => (
-            <li key={photo.id}>
-              <Link
-                to="/"
-                search={{ photo: photo.id }}
-                className="group block rounded-2xl"
-                aria-label={`${photo.truth.title} — ${
-                  photo.outcome ? OUTCOMES[photo.outcome].label : "без оценки"
-                }`}
-                title={
-                  photo.outcome ? OUTCOMES[photo.outcome].verdict : undefined
-                }
-              >
-                <PhotoThumb
-                  photo={photo}
-                  badge={
-                    photo.outcome ? (
-                      <StatusIcon tone={OUTCOMES[photo.outcome].tone} />
-                    ) : null
-                  }
-                />
-              </Link>
-            </li>
-          ))}
-        </ul>
-        {shown.length > FIRST_PHOTOS ? (
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={() => setExpanded(!expanded)}
-              className="rounded-full bg-white px-5 py-2 text-sm font-medium ring-1 ring-zinc-200 transition hover:bg-zinc-100"
-            >
-              {expanded ? "Свернуть" : `Показать все ${shown.length}`}
-            </button>
-          </div>
-        ) : null}
-      </section>
     </div>
   );
 }

@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import type { ReviewPhoto } from "../../api/client";
 import { pickExamples } from "./examples";
 
@@ -25,14 +24,7 @@ export function ExamplePhotos({
           Посмотрите на примерах
         </h2>
         <p className="text-sm text-zinc-500">
-          Ошибки тоже бывают: все ответы —{" "}
-          <Link
-            to="/check"
-            className="font-medium text-zinc-900 underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-900"
-          >
-            на странице «Точность»
-          </Link>
-          .
+          Ошибки тоже бывают: все ответы — ниже.
         </p>
       </div>
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">

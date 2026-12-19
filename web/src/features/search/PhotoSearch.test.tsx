@@ -79,17 +79,23 @@ test("a buyer's photo of each answer is one click away, before and after a searc
   expect(next.getAttribute("aria-pressed")).toBe("true");
 });
 
-test("the other buyer photos are left to the accuracy page", async () => {
-  stubApi({ "GET /api/testset": [PHOTO] });
+test("every buyer photo is below the examples, and a click searches it", async () => {
+  stubApi({
+    "GET /api/testset": [PHOTO],
+    "POST /api/testset/r1-0/search": makeChecked({ photo: PHOTO }),
+  });
   renderWithRouter(<Page />);
 
-  expect(await screen.findByText("Посмотрите на примерах")).toBeDefined();
+  await userEvent.click(
+    await screen.findByRole("button", { name: "стела Припять — Найден точно" }),
+  );
+
+  expect(await screen.findByText("Товар найден")).toBeDefined();
   expect(
-    screen.getByRole("link", { name: "на странице «Точность»" }),
-  ).toBeDefined();
-  expect(
-    screen.queryByRole("button", { name: "стела Припять — товара нет в базе" }),
-  ).toBeNull();
+    screen
+      .getByRole("button", { name: "стела Припять — Найден точно" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
 });
 
 test("an uploaded photo is searched and answered with its card", async () => {

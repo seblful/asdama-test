@@ -39,8 +39,6 @@ test("points to every answer, the wrong ones too", async () => {
   renderWithRouter(<ExamplePhotos photos={[FOUND]} onSelect={vi.fn()} />);
 
   expect(
-    (
-      await screen.findByRole("link", { name: "на странице «Точность»" })
-    ).getAttribute("href"),
-  ).toBe("/check");
+    await screen.findByText("Ошибки тоже бывают: все ответы — ниже."),
+  ).toBeDefined();
 });

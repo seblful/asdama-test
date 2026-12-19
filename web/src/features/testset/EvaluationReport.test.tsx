@@ -68,23 +68,6 @@ test("keeps the ranking and the thresholds for specialists, folded", async () =>
   expect(details?.textContent).toContain("от сходства 0,156");
 });
 
-test("shows the first rows of answers, and all of them on request", async () => {
-  const many = Array.from({ length: 40 }, (_, i) =>
-    makePhoto({ id: `m-${i}`, outcome: "exact" }),
-  );
-  stubApi({
-    "GET /api/testset/summary": makeSummary(),
-    "GET /api/testset": many,
-  });
-  renderWithRouter(<EvaluationReport />);
-
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Показать все 40" }),
-  );
-
-  expect(screen.getAllByRole("link")).toHaveLength(40);
-});
-
 test("shows how the hard photos went when they were labelled", async () => {
   stubApi({
     "GET /api/testset/summary": makeSummary({
@@ -114,26 +97,20 @@ test("shows how the hard photos went when they were labelled", async () => {
   expect(screen.getByText(/на 46% из них сказано/)).toBeDefined();
 });
 
-test("picking an outcome shows only its photos, each linking to its search", async () => {
-  const user = userEvent.setup();
+test("picking an outcome opens its photos on the search page", async () => {
   stubApi({
     "GET /api/testset/summary": makeSummary(),
     "GET /api/testset": PHOTOS,
   });
-  renderWithRouter(<EvaluationReport />);
+  const { router } = renderWithRouter(<EvaluationReport />, "/check");
 
-  await user.click(
+  await userEvent.click(
     await screen.findByRole("button", { name: /^Не найден: 33/ }),
   );
 
-  const links = screen.getAllByRole("link");
-  expect(links).toHaveLength(1);
-  expect(links[0]?.getAttribute("href")).toBe("/?photo=b-0");
-  expect(
-    screen
-      .getByRole("button", { name: "Не найден 1" })
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
+  await vi.waitFor(() =>
+    expect(router.state.location.href).toBe("/?answers=missed"),
+  );
 });
 
 test("before the evaluation runs, says how to run it", async () => {

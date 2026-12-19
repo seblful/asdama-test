@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { ReviewPhoto } from "../../api/client";
+import type { Outcome, ReviewPhoto } from "../../api/client";
+import { AnswerGallery } from "../testset/AnswerGallery";
 import { checkQuery, reviewPhotosQuery } from "../testset/queries";
 import { Comparison, type Subject } from "./Comparison";
 import { ExamplePhotos } from "./ExamplePhotos";
@@ -16,16 +17,19 @@ interface Upload {
 /**
  * Search for a toy by photo: one the user brings, or a buyer's photo from the
  * held-out reviews, whose answer is then checked against the card the buyer got.
- * A few of those photos stand ready below as examples of each answer, before and
- * after a search; the rest are on the accuracy page, which links each one here.
+ * Below stand a few of those photos as examples of each answer, then every one
+ * of them with how its answer was judged; both stay after a search.
  *
  * The chosen review photo lives in the URL, so an answer can be linked to.
  */
 export function PhotoSearch({
   photoId,
+  answers,
   onPhotoChange,
 }: {
   photoId?: string;
+  /** The outcome the gallery of every answer opens on. */
+  answers?: Outcome;
   onPhotoChange: (photoId: string | undefined) => void;
 }) {
   const [upload, setUpload] = useState<Upload | null>(null);
@@ -107,6 +111,14 @@ export function PhotoSearch({
         selectedId={photoId}
         onSelect={searchReview}
       />
+      {photos.data ? (
+        <AnswerGallery
+          photos={photos.data}
+          outcome={answers}
+          selectedId={photoId}
+          onSelect={searchReview}
+        />
+      ) : null}
     </div>
   );
 }
