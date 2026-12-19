@@ -12,7 +12,7 @@ photos with no toy to recognise, which must find nothing.
 """
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -103,7 +103,7 @@ def judge(query: Query, decision: Decision, others: Sequence[Decision] = ()) -> 
     if decision.verdict is Verdict.NOT_FOUND:
         return Outcome.MISSED
     for toy in (decision, *others):
-        if query.nm_id in {candidate.nm_id for candidate in toy.candidates}:
+        if query.right & {candidate.nm_id for candidate in toy.candidates}:
             found = toy.verdict is Verdict.FOUND
             return Outcome.EXACT if found else Outcome.AMBIGUOUS_HIT
     return Outcome.WRONG
@@ -343,7 +343,7 @@ def edge_report(
         extra_items=_share(bool(result.others) for result in single_results),
         multi=len(multi),
         multi_found=_share(
-            r.query.nm_id in shown(result)
+            bool(r.query.right & shown(result))
             for r, result in zip(multi, multi_results, strict=True)
         ),
         multi_items=(
@@ -584,6 +584,7 @@ def cross_validate(
     *,
     base_size: int = 150,
     labels: Mapping[str, PhotoLabel] | None = None,
+    same: Sequence[Collection[int]] = (),
 ) -> list[SplitRun]:
     """Evaluate the search on a fresh split, base and index for every seed.
 
@@ -595,10 +596,13 @@ def cross_validate(
         seeds: One split is sampled from each.
         base_size: How many cards go into each test base.
         labels: Checked labels; photos that do not show the received toy are left out.
+        same: Groups of cards that sell one product.
     """
     runs = []
     for seed in seeds:
-        split = make_split(cards, reviews, layout, base_size=base_size, seed=seed)
+        split = make_split(
+            cards, reviews, layout, base_size=base_size, seed=seed
+        ).merged(same)
         in_base = set(split.base)
         base = [card for card in cards if card.nm_id in in_base]
         reference = [layout.root / photo for photo in split.reference]

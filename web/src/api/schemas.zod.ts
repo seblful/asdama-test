@@ -169,6 +169,16 @@ export const ListReviewPhotosResponseItem = zod.object({
   "in_base": zod.boolean().describe('Whether the card is in the test base')
 }).describe('The card the buyer received'),
   "sibling_in_base": zod.boolean().describe('Whether a card of the same product group is in the test base'),
+  "same_as": zod.union([zod.object({
+  "nm_id": zod.int().describe('Article number on Wildberries'),
+  "imt_id": zod.int().describe('Product group; its cards share reviews'),
+  "title": zod.string().describe('Exact title from the card, never generated'),
+  "brand": zod.string(),
+  "subject": zod.string().describe('Wildberries category'),
+  "url": zod.string().describe('Product page on Wildberries'),
+  "photo_url": zod.string().describe('The card\'s first photo, served by this API'),
+  "in_base": zod.boolean().describe('Whether the card is in the test base')
+}).describe('A Wildberries card as the catalog shows it: photo, exact title, article, link.'),zod.null()]).optional().describe('The base card that sells the very same product, such as another size, when the buyer\'s own card is not in the base'),
   "scene": zod.union([zod.enum(['one_toy', 'several_toys', 'no_toy']),zod.null()]).describe('What the photo shows, as two labelers saw it; None if unlabelled'),
   "packaged": zod.boolean().default(listReviewPhotosResponsePackagedDefault).describe('The labelers saw the toy in its packaging'),
   "outcome": zod.union([zod.enum(['exact', 'ambiguous_hit', 'wrong', 'missed', 'rejected', 'false_match']).describe('How one answer compares with the truth.'),zod.null()]).describe('How the evaluation judged its answer; None before it ran'),
@@ -256,6 +266,16 @@ export const SearchReviewPhotoResponse = zod.object({
   "in_base": zod.boolean().describe('Whether the card is in the test base')
 }).describe('The card the buyer received'),
   "sibling_in_base": zod.boolean().describe('Whether a card of the same product group is in the test base'),
+  "same_as": zod.union([zod.object({
+  "nm_id": zod.int().describe('Article number on Wildberries'),
+  "imt_id": zod.int().describe('Product group; its cards share reviews'),
+  "title": zod.string().describe('Exact title from the card, never generated'),
+  "brand": zod.string(),
+  "subject": zod.string().describe('Wildberries category'),
+  "url": zod.string().describe('Product page on Wildberries'),
+  "photo_url": zod.string().describe('The card\'s first photo, served by this API'),
+  "in_base": zod.boolean().describe('Whether the card is in the test base')
+}).describe('A Wildberries card as the catalog shows it: photo, exact title, article, link.'),zod.null()]).optional().describe('The base card that sells the very same product, such as another size, when the buyer\'s own card is not in the base'),
   "scene": zod.union([zod.enum(['one_toy', 'several_toys', 'no_toy']),zod.null()]).describe('What the photo shows, as two labelers saw it; None if unlabelled'),
   "packaged": zod.boolean().default(searchReviewPhotoResponsePhotoPackagedDefault).describe('The labelers saw the toy in its packaging'),
   "outcome": zod.union([zod.enum(['exact', 'ambiguous_hit', 'wrong', 'missed', 'rejected', 'false_match']).describe('How one answer compares with the truth.'),zod.null()]).describe('How the evaluation judged its answer; None before it ran'),

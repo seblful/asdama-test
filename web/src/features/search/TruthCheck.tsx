@@ -25,6 +25,9 @@ function whereTheCardIs({ photo }: CheckedAnswer): string {
   if (photo.truth.in_base) {
     return "есть в тестовой базе";
   }
+  if (photo.same_as) {
+    return `в тестовой базе тот же товар — «${photo.same_as.title}»`;
+  }
   return photo.sibling_in_base
     ? "нет в тестовой базе, но там есть товары той же серии"
     : "нет в тестовой базе";

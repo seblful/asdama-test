@@ -10,6 +10,24 @@ test("an exact answer is confirmed against the buyer's card", () => {
   expect(screen.getByText(/578485649 · есть в тестовой базе/)).toBeDefined();
 });
 
+test("a card the base sells under another number names that card", () => {
+  const photo = makePhoto({
+    truth: makeCard({ in_base: false }),
+    same_as: makeCard({
+      nm_id: 903990779,
+      title: "губозакаточная машинка мини",
+    }),
+  });
+
+  render(<TruthCheck checked={makeChecked({ photo, outcome: "exact" })} />);
+
+  expect(
+    screen.getByText(
+      /в тестовой базе тот же товар — «губозакаточная машинка мини»/,
+    ),
+  ).toBeDefined();
+});
+
 test("a false match outside the base names the series nearby", () => {
   const photo = makePhoto({
     truth: makeCard({ in_base: false }),

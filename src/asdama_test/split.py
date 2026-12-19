@@ -12,6 +12,7 @@ number. They make good reference photos instead, buyer photos of ASDAMA toys tha
 index uses to measure how readily each card matches a stranger.
 """
 
+import json
 import random
 from collections import defaultdict
 from collections.abc import Collection, Sequence
@@ -36,6 +37,8 @@ class Query(BaseModel):
         sibling_in_base: Whether a card of the same product group is in the base,
             which makes rejecting a not-in-base photo harder.
         part: Calibration photos tune the thresholds; test photos judge them.
+        same: Other cards of the base that sell the very same product, such as
+            another size, so showing one is as right as showing `nm_id`.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -46,6 +49,12 @@ class Query(BaseModel):
     in_base: bool
     sibling_in_base: bool
     part: Part
+    same: tuple[int, ...] = ()
+
+    @property
+    def right(self) -> frozenset[int]:
+        """Return the cards that are a right answer when the product is in the base."""
+        return frozenset((self.nm_id, *self.same))
 
 
 class Split(BaseModel):
@@ -72,6 +81,36 @@ class Split(BaseModel):
     def part(self, part: Part) -> list[Query]:
         """Return the queries of one part."""
         return [query for query in self.queries if query.part == part]
+
+    def merged(self, groups: Sequence[Collection[int]]) -> Self:
+        """Treat the cards of each group as one product, which a photo cannot split.
+
+        A photo of a card whose product the base sells under another card is then
+        one to find, and that card is the answer.
+        """
+        base = set(self.base)
+        group_of = {nm_id: set(group) for group in groups for nm_id in group}
+        queries = []
+        for query in self.queries:
+            same = tuple(
+                sorted((group_of.get(query.nm_id, set()) - {query.nm_id}) & base)
+            )
+            if same:
+                query = query.model_copy(update={"same": same, "in_base": True})
+            queries.append(query)
+        return self.model_copy(update={"queries": tuple(queries)})
+
+
+def read_same_products(path: Path) -> list[list[int]]:
+    """Read the groups of cards that sell one product; none without the file.
+
+    Args:
+        path: A JSON list of groups, each a list of article numbers.
+    """
+    if not path.exists():
+        return []
+    groups = json.loads(path.read_text(encoding="utf-8"))
+    return [[int(nm_id) for nm_id in group] for group in groups]
 
 
 def _photos_by_card(

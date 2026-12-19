@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from asdama_test.dataset import Card, DataLayout, Review
-from asdama_test.split import Split, make_split
+from asdama_test.split import Split, make_split, read_same_products
 from tests.fakes import make_card, make_review, palette, write_dataset
 
 
@@ -90,3 +90,34 @@ def test_split_round_trips_through_disk(
     split.save(layout.split)
 
     assert Split.load(layout.split) == split
+
+
+def test_cards_of_one_product_make_a_photo_of_either_one_to_find(
+    dataset: tuple[list[Card], list[Review], DataLayout],
+) -> None:
+    """A photo of a card outside the base is to find when the base sells it too."""
+    cards, reviews, layout = dataset
+    split = make_split(cards, reviews, layout, base_size=20, seed=1)
+    outside = next(q for q in split.queries if not q.in_base)
+    inside = split.base[0]
+
+    merged = split.merged([[outside.nm_id, inside], [9998, 9999]])
+
+    query = next(q for q in merged.queries if q.photo == outside.photo)
+    assert (query.in_base, query.same, query.right) == (
+        True,
+        (inside,),
+        frozenset({outside.nm_id, inside}),
+    )
+    untouched = [q for q in merged.queries if q.nm_id != outside.nm_id]
+    assert untouched == [q for q in split.queries if q.nm_id != outside.nm_id]
+
+
+def test_same_products_are_none_without_their_file(tmp_path: Path) -> None:
+    """The groups are read from JSON; with no file every card is its own product."""
+    path = tmp_path / "same_products.json"
+    assert read_same_products(path) == []
+
+    path.write_text("[[1, 2]]", encoding="utf-8")
+
+    assert read_same_products(path) == [[1, 2]]

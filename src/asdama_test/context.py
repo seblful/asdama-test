@@ -14,7 +14,7 @@ from asdama_test.matcher import Thresholds
 from asdama_test.photo_search.service import PhotoFinder
 from asdama_test.search import Searcher
 from asdama_test.settings import Settings
-from asdama_test.split import Split
+from asdama_test.split import Split, read_same_products
 from asdama_test.testset.service import HeldOutPhotos
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ def load_context(settings: Settings, encoder: PhotoEncoder) -> AppContext:
         encoder: The models that embed a photo, the same that built the index.
     """
     layout = DataLayout(settings.data.dir)
-    split = Split.load(layout.split)
+    split = Split.load(layout.split).merged(read_same_products(layout.same_products))
     # Unlisted variants too: a held-out photo with no toy can be of one of them.
     listed = read_jsonl(layout.cards, Card)
     if layout.unlisted_cards.exists():

@@ -20,6 +20,11 @@ class ReviewPhoto(BaseModel):
     sibling_in_base: bool = Field(
         description="Whether a card of the same product group is in the test base"
     )
+    same_as: CatalogCard | None = Field(
+        default=None,
+        description="The base card that sells the very same product, such as "
+        "another size, when the buyer's own card is not in the base",
+    )
     scene: Scene | None = Field(
         description="What the photo shows, as two labelers saw it; None if unlabelled"
     )

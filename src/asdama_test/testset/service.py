@@ -126,6 +126,7 @@ class HeldOutPhotos:
             image_url=f"/api/testset/{key}/image",
             truth=self.catalog.card(query.nm_id),
             sibling_in_base=query.sibling_in_base,
+            same_as=self.catalog.card(query.same[0]) if query.same else None,
             scene=_scene(self.labels.get(query.photo)),
             packaged=_packaged(self.labels.get(query.photo)),
             outcome=self.outcomes.get(query.photo),

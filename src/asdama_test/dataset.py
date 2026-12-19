@@ -143,6 +143,11 @@ class DataLayout:
         return self.wildberries / "labels.jsonl"
 
     @property
+    def same_products(self) -> Path:
+        """Return the groups of cards that sell one product, checked by hand."""
+        return self.wildberries / "same_products.json"
+
+    @property
     def splits(self) -> Path:
         """Return the folder of the splits, made by commands, never edited by hand."""
         return self.root / "splits"

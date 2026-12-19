@@ -78,6 +78,14 @@ def test_judge_counts_the_received_card_shown_as_another_toy() -> None:
     assert judge(query(1, in_base=False), main, [other]) is Outcome.FALSE_MATCH
 
 
+def test_judge_counts_a_card_of_the_same_product_as_found() -> None:
+    """Another card selling the very same product is as right as the buyer's."""
+    twin = query(1, in_base=True).model_copy(update={"same": (5,)})
+
+    assert judge(twin, decision(Verdict.FOUND, 5)) is Outcome.EXACT
+    assert judge(twin, decision(Verdict.FOUND, 6)) is Outcome.WRONG
+
+
 def test_judge_counts_the_buyers_own_card_on_a_blank_photo_as_right() -> None:
     """A photo thought unrecognisable is right when its answer is the buyer's card."""
     blank = query(1, in_base=False)

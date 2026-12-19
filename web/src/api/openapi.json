@@ -812,6 +812,17 @@
             "title": "Sibling In Base",
             "description": "Whether a card of the same product group is in the test base"
           },
+          "same_as": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogCard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The base card that sells the very same product, such as another size, when the buyer's own card is not in the base"
+          },
           "scene": {
             "anyOf": [
               {

@@ -49,6 +49,7 @@ export function makePhoto(overrides: Partial<ReviewPhoto> = {}): ReviewPhoto {
     image_url: `/api/testset/${id}/image`,
     truth: makeCard(),
     sibling_in_base: false,
+    same_as: null,
     scene: "one_toy",
     packaged: false,
     outcome: "exact",

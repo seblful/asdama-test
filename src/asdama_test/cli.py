@@ -47,7 +47,7 @@ from asdama_test.ozon import collect_ozon as collect_ozon_photos
 from asdama_test.preview import side_by_side
 from asdama_test.search import CardChecker, PhotoVerdict, Searcher, SearchResult
 from asdama_test.settings import Settings
-from asdama_test.split import Split, make_split
+from asdama_test.split import Split, make_split, read_same_products
 
 if TYPE_CHECKING:
     from asdama_test.training_set import SharedPictures, Source
@@ -696,7 +696,7 @@ def evaluate() -> None:
     """Calibrate the thresholds on calibration photos and report on test photos."""
     settings = configure()
     layout = DataLayout(settings.data.dir)
-    sampled = Split.load(layout.split)
+    sampled = Split.load(layout.split).merged(read_same_products(layout.same_products))
     labels = read_labels(layout.labels)
     searcher = _searcher(settings, remember=True)
     evaluation = evaluate_split(searcher, sampled, layout.root, labels)
@@ -779,6 +779,7 @@ def cross_validate(
         range(seeds),
         base_size=base_size,
         labels=read_labels(layout.labels),
+        same=read_same_products(layout.same_products),
     )
     console.print(_runs_table(runs))
     tests = [_metrics(run.test) for run in runs]

@@ -67,6 +67,8 @@ export interface ReviewPhoto {
   truth: CatalogCard;
   /** Whether a card of the same product group is in the test base */
   sibling_in_base: boolean;
+  /** The base card that sells the very same product, such as another size, when the buyer's own card is not in the base */
+  same_as?: CatalogCard | null;
   /** What the photo shows, as two labelers saw it; None if unlabelled */
   scene: ReviewPhotoScene;
   /** The labelers saw the toy in its packaging */
