@@ -305,15 +305,13 @@ def train_clarity() -> None:
 
     Learns from the labelled Ozon buyer photos only, so every Wildberries photo still
     tests it, and only from those the embedder did not train on. Saves the probe
-    where ASDAMA_TEST_MODEL__CLARITY points.
+    under data/models, named after the embedder it was trained for, so training a
+    probe for new weights never overwrites the one the settings use.
     """
     from asdama_test.clarity import UNCLEAR_AT, fit_probe, out_of_fold, probe_photos
     from asdama_test.training_set import TrainingSet
 
     settings = configure()
-    if not settings.model.clarity:
-        console.print("[red]ASDAMA_TEST_MODEL__CLARITY пуст: некуда сохранить[/]")
-        raise typer.Exit(1)
     ozon = OzonLayout(settings.data.dir)
     labels = read_labels(ozon.labels)
     chosen_path = DataLayout(settings.data.dir).splits / "training.json"
@@ -335,7 +333,9 @@ def train_clarity() -> None:
     )
     unclear = np.array([labels[photo].verdict == "unusable" for photo in photos])
     flagged = out_of_fold(vectors, unclear) >= UNCLEAR_AT
-    out = Path(settings.model.clarity)
+    # The adapter's name if any, else the base model's: what tells weights apart.
+    weights = embedder.model_name.rsplit("+", 1)[-1].rsplit("/", 1)[-1]
+    out = DataLayout(settings.data.dir).models / f"clarity-{weights}.json"
     fit_probe(vectors, unclear, embedder.model_name).save(out)
     table = Table("фото Ozon", "сколько", "названо «не рассмотреть»", title="Проба")
     table.add_row("игрушку не рассмотреть", str(unclear.sum()), _rate(flagged[unclear]))

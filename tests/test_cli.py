@@ -252,7 +252,7 @@ def test_openapi_prints_the_schema() -> None:
 def test_train_clarity_learns_from_labelled_ozon_photos(
     layout: DataLayout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Grey parcels and colourful toys teach a probe, saved where the settings say."""
+    """Grey parcels and colourful toys teach a probe, named after its embedder."""
     ozon = layout.ozon
     greys = [("unusable", (118 + i, 120 + i, 122 + i)) for i in range(10)]
     toys = [("same", color) for color in palette(20)]
@@ -273,12 +273,18 @@ def test_train_clarity_learns_from_labelled_ozon_photos(
     (ozon / "labels.jsonl").write_text(
         "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
     )
-    out = layout.root / "models" / "clarity.json"
-    monkeypatch.setenv("ASDAMA_TEST_MODEL__CLARITY", str(out))
+    # The probe the settings use stays as it is: it belongs to other weights.
+    in_use = layout.root / "models" / "clarity-in-use.json"
+    in_use.parent.mkdir(parents=True, exist_ok=True)
+    in_use.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("ASDAMA_TEST_MODEL__CLARITY", str(in_use))
 
     result = runner.invoke(app, ["train-clarity"])
 
     assert result.exit_code == 0, result.output
+    assert in_use.read_text(encoding="utf-8") == "{}"
+    out = layout.models / "clarity-color.json"
+    assert f"ASDAMA_TEST_MODEL__CLARITY={out}" in result.output.replace("\n", "")
     probe = ClarityProbe.load(out)
     assert probe.embedder == "fake/color"
     grey, red = ColorEmbedder().embed(
