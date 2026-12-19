@@ -189,8 +189,11 @@ function NoCard({ side }: { side: Extract<CardSide, { kind: "empty" }> }) {
                 className="h-12 w-9 shrink-0 rounded-md object-cover opacity-70"
               />
               <span>
-                Ближе всех — «{side.nearest.card.title}»:{" "}
-                {scoreLabel(side.nearest)}, а нужно от{" "}
+                {side.nearest.checked
+                  ? "Gemini оценила выше других"
+                  : "Самая похожая"}{" "}
+                — «{side.nearest.card.title}»: {scoreLabel(side.nearest)}, а
+                нужно от{" "}
                 {threshold(side.nearest, side.accept, side.checkAccept ?? null)}
               </span>
             </div>
