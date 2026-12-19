@@ -6,6 +6,7 @@ import { formatPercent, formatScore } from "../../lib/format";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { StatTile } from "../../ui/StatTile";
 import { StatusIcon } from "../../ui/StatusIcon";
+import { KeyNumbers } from "./KeyNumbers";
 import { OutcomeBars } from "./OutcomeBars";
 import { IN_BASE, NOT_IN_BASE, OUTCOMES } from "./outcomes";
 import { PhotoThumb } from "./PhotoThumb";
@@ -19,34 +20,9 @@ const FIRST_PHOTOS = 32;
  * elsewhere refused, how often is a wrong card shown; then what the caution costs.
  */
 function Headline({ totals }: { totals: EvaluationSummary }) {
-  const photos = totals.photos_in_base + totals.photos_not_in_base;
-  const wrong = totals.wrong + totals.false_match;
-  const variants =
-    totals.ambiguous_hit > 0
-      ? `; ещё ${totals.ambiguous_hit} — среди вариантов`
-      : "";
   return (
     <section aria-label="Главное" className="space-y-5">
-      <div className="grid gap-4 sm:grid-cols-3">
-        <StatTile
-          tone="good"
-          label="Находит товар из базы"
-          value={formatPercent(totals.exact / totals.photos_in_base)}
-          hint={`${totals.exact} из ${totals.photos_in_base} фото${variants}`}
-        />
-        <StatTile
-          tone="good"
-          label="Говорит «нет в базе», если товара нет"
-          value={formatPercent(totals.rejected / totals.photos_not_in_base)}
-          hint={`${totals.rejected} из ${totals.photos_not_in_base} фото товаров не из базы`}
-        />
-        <StatTile
-          tone="critical"
-          label="Показывает чужую карточку"
-          value={formatPercent(wrong / photos)}
-          hint={`${wrong} из ${photos} фото`}
-        />
-      </div>
+      <KeyNumbers totals={totals} />
       <p className="max-w-3xl text-pretty text-zinc-600">
         Программа осторожна: если не уверена, отвечает «не найден», а не
         показывает чужую карточку. Цена осторожности —{" "}

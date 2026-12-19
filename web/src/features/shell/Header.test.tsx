@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { renderWithRouter } from "../../testing/render";
 import { Header } from "./Header";
 
-test("links the three pages and marks the current one", async () => {
+test("links the pages and marks the current one", async () => {
   renderWithRouter(<Header />, "/base");
 
   const base = await screen.findByRole("link", { name: "База товаров" });
@@ -14,4 +14,7 @@ test("links the three pages and marks the current one", async () => {
   expect(
     screen.getByRole("link", { name: "Точность" }).getAttribute("href"),
   ).toBe("/check");
+  expect(
+    screen.getByRole("link", { name: "Как работает" }).getAttribute("href"),
+  ).toBe("/how");
 });
