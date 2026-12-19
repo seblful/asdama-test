@@ -175,5 +175,9 @@ def _read_summary(path: Path) -> EvaluationSummary | None:
         check_accept=checked.get("accept"),
         check_margin=checked.get("margin"),
         search_score=search_only["score"] if search_only else None,
+        search_exact=search_only["outcomes"]["exact"] if search_only else None,
+        search_false_match=(
+            search_only["outcomes"]["false_match"] if search_only else None
+        ),
         edges=EdgeSummary.model_validate(edges) if edges else None,
     )

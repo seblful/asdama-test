@@ -79,6 +79,12 @@ class EvaluationSummary(BaseModel):
     search_score: float | None = Field(
         default=None, description="The score of the search alone, before the check"
     )
+    search_exact: int | None = Field(
+        default=None, description="In base, and found exactly by the search alone"
+    )
+    search_false_match: int | None = Field(
+        default=None, description="Not in base, but the search alone showed a card"
+    )
     edges: EdgeSummary | None = Field(
         description="Photos of several toys and of none; None without labels"
     )

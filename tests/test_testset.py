@@ -76,6 +76,25 @@ def test_summary_is_the_evaluation_of_held_out_photos(evaluated: DataLayout) -> 
     assert summary["false_match"] == report["outcomes"]["false_match"]
     assert (summary["top1"], summary["top3"]) == (report["top1"], report["top3"])
     assert summary["accept"] == report["thresholds"]["accept"]
+    # No checker ran, so there is no search alone to set the check against.
+    assert (summary["search_exact"], summary["search_false_match"]) == (None, None)
+
+
+def test_summary_sets_the_check_against_the_search_alone(
+    evaluated: DataLayout,
+) -> None:
+    """With a check, the totals say what the search alone found and showed wrongly."""
+    path = evaluated.results / "evaluation.json"
+    reports = json.loads(path.read_text(encoding="utf-8"))
+    alone = reports["test (tuned)"]
+    alone["outcomes"] = {**alone["outcomes"], "exact": 7, "false_match": 5}
+    reports["test (search only)"] = alone
+    path.write_text(json.dumps(reports), encoding="utf-8")
+
+    with serve(evaluated.root) as client:
+        summary = client.get("/api/testset/summary").json()
+
+    assert (summary["search_exact"], summary["search_false_match"]) == (7, 5)
 
 
 def test_without_an_evaluation_there_is_no_summary(evaluated: DataLayout) -> None:

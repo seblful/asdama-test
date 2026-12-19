@@ -158,6 +158,33 @@ def test_checked_answer_shows_the_checkers_chance(evaluated: DataLayout) -> None
     assert (answer["check_accept"], answer["check_margin"]) == (0.9743, 0.1)
 
 
+def test_shortlist_shows_each_step_behind_the_answer(evaluated: DataLayout) -> None:
+    """The three most similar cards come with their similarity and checked chance."""
+    nm_id, color = base_card(evaluated)
+    checker = ChoosyChecker({nm_id: 0.99})
+
+    with serve(evaluated.root, checker=checker) as client:
+        answer = upload(client, color).json()
+
+    shortlist = answer["shortlist"]
+    assert [s["card"]["nm_id"] for s in shortlist] == list(checker.asked[0])
+    assert shortlist[0]["card"]["nm_id"] == nm_id
+    similarities = [s["similarity"] for s in shortlist]
+    assert similarities == sorted(similarities, reverse=True)
+    assert [s["chance"] for s in shortlist] == [0.99, 0.05, 0.05]
+
+
+def test_unchecked_shortlist_has_no_chances(evaluated: DataLayout) -> None:
+    """Without a checker the shortlist still ranks cards, with no chance on them."""
+    nm_id, color = base_card(evaluated)
+
+    with serve(evaluated.root) as client:
+        answer = upload(client, color).json()
+
+    assert answer["shortlist"][0]["card"]["nm_id"] == nm_id
+    assert {s["chance"] for s in answer["shortlist"]} == {None}
+
+
 def test_a_card_the_checker_doubts_is_not_shown(evaluated: DataLayout) -> None:
     """The checker can turn down the search's best card: it is only the nearest."""
     _, color = base_card(evaluated)

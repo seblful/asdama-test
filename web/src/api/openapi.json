@@ -595,6 +595,30 @@
             "title": "Search Score",
             "description": "The score of the search alone, before the check"
           },
+          "search_exact": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Exact",
+            "description": "In base, and found exactly by the search alone"
+          },
+          "search_false_match": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search False Match",
+            "description": "Not in base, but the search alone showed a card"
+          },
           "edges": {
             "anyOf": [
               {
@@ -913,6 +937,14 @@
             "title": "Check Margin",
             "description": "Lead in checked chance for an exact match"
           },
+          "shortlist": {
+            "items": {
+              "$ref": "#/components/schemas/ShortlistedCard"
+            },
+            "type": "array",
+            "title": "Shortlist",
+            "description": "The three cards most similar to the photo, each with the check's chance: the steps the answer was decided from"
+          },
           "elapsed_ms": {
             "type": "integer",
             "title": "Elapsed Ms",
@@ -934,6 +966,38 @@
         ],
         "title": "SearchAnswer",
         "description": "What a photo shows: its main toy, other toys from the base, or nothing."
+      },
+      "ShortlistedCard": {
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/CatalogCard"
+          },
+          "similarity": {
+            "type": "number",
+            "title": "Similarity",
+            "description": "Similarity corrected with CSLS"
+          },
+          "chance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chance",
+            "description": "The Gemini decision model's chance from 0 to 1 that the card is the photo's product; None when nothing checked it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card",
+          "similarity",
+          "chance"
+        ],
+        "title": "ShortlistedCard",
+        "description": "One of the main toy's best cards by similarity, and what the check made of it."
       },
       "ToyBox": {
         "properties": {

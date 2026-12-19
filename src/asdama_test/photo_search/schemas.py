@@ -30,6 +30,17 @@ class ToyBox(BaseModel):
     height: float
 
 
+class ShortlistedCard(BaseModel):
+    """One of the main toy's best cards by similarity, and what the check made of it."""
+
+    card: CatalogCard
+    similarity: float = Field(description="Similarity corrected with CSLS")
+    chance: float | None = Field(
+        description="The Gemini decision model's chance from 0 to 1 that the card is "
+        "the photo's product; None when nothing checked it"
+    )
+
+
 class OtherToy(BaseModel):
     """Another toy in the photo that matches cards of the test base."""
 
@@ -69,5 +80,10 @@ class SearchAnswer(BaseModel):
     )
     check_margin: float | None = Field(
         default=None, description="Lead in checked chance for an exact match"
+    )
+    shortlist: list[ShortlistedCard] = Field(
+        default_factory=list,
+        description="The three cards most similar to the photo, each with the check's "
+        "chance: the steps the answer was decided from",
     )
     elapsed_ms: int = Field(description="Time the search took, models already loaded")

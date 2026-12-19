@@ -133,6 +133,22 @@ class ToyAnswer:
 
 
 @dataclass(frozen=True)
+class Shortlisted:
+    """One of the main toy's best cards by similarity, and the checker's view of it.
+
+    Args:
+        nm_id: The card.
+        similarity: The search's score of the card.
+        chance: The checker's chance that the card is the photo's product; None
+            when nothing checked it.
+    """
+
+    nm_id: int
+    similarity: float
+    chance: float | None = None
+
+
+@dataclass(frozen=True)
 class SearchResult:
     """What a photo shows: its main toy, other toys from the base, and the rest.
 
@@ -144,6 +160,8 @@ class SearchResult:
         detector_ran: A detector looked for toys, so no boxes means no toy seen.
         unclear: The chance that the photo's toy cannot be made out; None
             without a probe.
+        shortlist: The photo's best cards by similarity, with the checker's chances:
+            how the answer was reached, for anyone who wants to see.
     """
 
     main: ToyAnswer
@@ -152,6 +170,7 @@ class SearchResult:
     boxes: tuple[Box, ...] = ()
     detector_ran: bool = False
     unclear: float | None = None
+    shortlist: tuple[Shortlisted, ...] = ()
 
     @property
     def verdict(self) -> PhotoVerdict:
@@ -261,6 +280,21 @@ def answer(ranked: PhotoRanking, thresholds: Thresholds) -> SearchResult:
         ranked.boxes,
         ranked.detector_ran,
         ranked.unclear,
+    )
+
+
+def shortlist(ranked: PhotoRanking, rescored: PhotoRanking) -> tuple[Shortlisted, ...]:
+    """Return the main toy's best cards by similarity, with any chances checked on them.
+
+    Args:
+        ranked: The photo's rankings by similarity.
+        rescored: The same rankings after the check; `ranked` again when unchecked.
+    """
+    main = rescored.main
+    chances = {c.nm_id: c.score for c in main.ranking} if main.checked else {}
+    return tuple(
+        Shortlisted(c.nm_id, c.score, chances.get(c.nm_id))
+        for c in ranked.main.ranking[:CHECKED_CARDS]
     )
 
 
@@ -400,4 +434,7 @@ class Searcher:
             check: Let the checker rescore the best cards; off only to warm up.
         """
         ranked = self.rank_encoded(self.encoder.encode_image(photo))
-        return answer(self.check(photo, ranked) if check else ranked, thresholds)
+        rescored = self.check(photo, ranked) if check else ranked
+        return replace(
+            answer(rescored, thresholds), shortlist=shortlist(ranked, rescored)
+        )

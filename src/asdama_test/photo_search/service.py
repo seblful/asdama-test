@@ -11,8 +11,14 @@ from asdama_test.catalog.service import Catalog
 from asdama_test.images import Box, load_image
 from asdama_test.logging import get_logger
 from asdama_test.matcher import Candidate, Thresholds
-from asdama_test.photo_search.schemas import Match, OtherToy, SearchAnswer, ToyBox
-from asdama_test.search import PhotoVerdict, Searcher
+from asdama_test.photo_search.schemas import (
+    Match,
+    OtherToy,
+    SearchAnswer,
+    ShortlistedCard,
+    ToyBox,
+)
+from asdama_test.search import PhotoVerdict, Searcher, Shortlisted
 
 log = get_logger(__name__)
 
@@ -84,6 +90,7 @@ class PhotoFinder:
             margin=self.thresholds.margin,
             check_accept=check.accept if check else None,
             check_margin=check.margin if check else None,
+            shortlist=[self._shortlisted(s) for s in result.shortlist],
             elapsed_ms=elapsed_ms,
         )
 
@@ -110,6 +117,14 @@ class PhotoFinder:
         except (OSError, Image.DecompressionBombError) as error:
             raise UnreadablePhotoError(str(error)) from error
         return self.find(photo)
+
+    def _shortlisted(self, card: Shortlisted) -> ShortlistedCard:
+        chance = None if card.chance is None else round(card.chance, 4)
+        return ShortlistedCard(
+            card=self.catalog.card(card.nm_id),
+            similarity=round(card.similarity, 4),
+            chance=chance,
+        )
 
     def _match(self, candidate: Candidate, *, checked: bool = False) -> Match:
         card = self.catalog.card(candidate.nm_id)

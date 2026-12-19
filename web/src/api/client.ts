@@ -132,6 +132,17 @@ export interface OtherToy {
 }
 
 /**
+ * One of the main toy's best cards by similarity, and what the check made of it.
+ */
+export interface ShortlistedCard {
+  card: CatalogCard;
+  /** Similarity corrected with CSLS */
+  similarity: number;
+  /** The Gemini decision model's chance from 0 to 1 that the card is the photo's product; None when nothing checked it */
+  chance: number | null;
+}
+
+/**
  * What a photo shows: its main toy, other toys from the base, or nothing.
  */
 export interface SearchAnswer {
@@ -157,6 +168,8 @@ export interface SearchAnswer {
   check_accept?: number | null;
   /** Lead in checked chance for an exact match */
   check_margin?: number | null;
+  /** The three cards most similar to the photo, each with the check's chance: the steps the answer was decided from */
+  shortlist?: ShortlistedCard[];
   /** Time the search took, models already loaded */
   elapsed_ms: number;
 }
@@ -232,6 +245,10 @@ export interface EvaluationSummary {
   check_margin?: number | null;
   /** The score of the search alone, before the check */
   search_score?: number | null;
+  /** In base, and found exactly by the search alone */
+  search_exact?: number | null;
+  /** Not in base, but the search alone showed a card */
+  search_false_match?: number | null;
   /** Photos of several toys and of none; None without labels */
   edges: EdgeSummary | null;
 }
