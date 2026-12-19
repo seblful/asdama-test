@@ -15,6 +15,7 @@ from asdama_test.finetune import (
     TuneReport,
     augment,
     batch_of,
+    bought_boxes,
     contrastive_loss,
     finetune,
     save_adapter,
@@ -131,6 +132,7 @@ def test_finetune_trains_validates_and_saves(tiny_model: Path, tmp_path: Path) -
         "val_ozon": 1,
         "val_wildberries": 1,
         "negatives": 0,
+        "crowded_boxed": 0,
     }
 
 
@@ -165,6 +167,27 @@ def test_finetune_adds_wrong_answers_and_skips_crowd_crops(
     assert report.products["negatives"] == 3
     assert np.isfinite(report.epochs[0]["loss"])
     assert boxes == {crowd: [(0, 0, 10, 10)]}
+
+
+def test_a_crowd_photo_trains_on_the_box_its_product_picks(
+    tiny_model: Path, tmp_path: Path
+) -> None:
+    """Of two toys on a photo, the one like the product's own pictures is the box."""
+    crowd = tmp_path / "crowd.webp"
+    image = Image.new("RGB", (48, 48), (0, 0, 220))
+    image.paste((220, 0, 0), (0, 0, 24, 48))
+    image.save(crowd, format="WEBP")
+    gallery = tmp_path / "gallery.webp"
+    Image.new("RGB", (48, 48), (220, 0, 0)).save(gallery, format="WEBP")
+    red, blue = (0, 0, 24, 48), (24, 0, 48, 48)
+    toy = TrainingProduct(1, (crowd,), (gallery,))
+    tuner = TowerTuner(str(tiny_model), 1, "cpu")
+
+    picked = bought_boxes(tuner, [toy], {crowd: [blue, red]}, {crowd}, margin=0.0)
+    unsure = bought_boxes(tuner, [toy], {crowd: [blue, red]}, {crowd}, margin=2.0)
+
+    assert picked == {crowd: [red]}
+    assert unsure == {}
 
 
 def test_augmented_run_trains(tiny_model: Path, tmp_path: Path) -> None:

@@ -35,6 +35,8 @@ log = get_logger(__name__)
 
 _TEMPERATURE: Final = 0.05
 _EMBED_BATCH: Final = 16
+# How much more like its product the bought toy's box must be than the next one.
+BOUGHT_MARGIN: Final = 0.05
 _LARGEST: Final = 1024
 
 
@@ -329,6 +331,48 @@ def all_photos(products: Sequence[TrainingProduct]) -> list[Path]:
     return list(dict.fromkeys(p for t in products for p in (*t.buyer, *t.gallery)))
 
 
+@torch.no_grad()
+def bought_boxes(
+    tuner: TowerTuner,
+    products: Sequence[TrainingProduct],
+    boxes: Mapping[Path, Sequence[Box]],
+    crowded: Collection[Path],
+    margin: float = BOUGHT_MARGIN,
+) -> dict[Path, list[Box]]:
+    """Return the box of the bought toy on crowded photos, where it is clear.
+
+    A photo of several toys was labelled with the product the buyer received, not
+    with which toy that is. Its own product's seller pictures pick the box most like
+    them; the pick stands only when it beats the next box, or with one box the
+    whole photo, by `margin`, since a wrong box would teach another toy's look.
+
+    Args:
+        tuner: The tower before training, which already tells most toys apart.
+        products: The products whose crowded buyer photos may get a box.
+        boxes: The toys the detector found in each photo.
+        crowded: Buyer photos with other toys beside the bought one.
+        margin: How much more like the product the picked box must be.
+    """
+    tuner.eval()
+    picked: dict[Path, list[Box]] = {}
+    for product in products:
+        photos = [path for path in product.buyer if path in crowded and boxes.get(path)]
+        if not photos:
+            continue
+        gallery = tuner.embed([open_photo(path) for path in product.gallery])
+        for path in photos:
+            image = open_photo(path)
+            found = list(boxes[path])
+            vectors = tuner.embed([image, *(image.crop(box) for box in found)])
+            scores = (vectors @ gallery.T).max(axis=1)
+            order = np.argsort(-scores[1:])
+            best = scores[1:][order[0]]
+            runner_up = scores[1:][order[1]] if len(order) > 1 else scores[0]
+            if best - runner_up >= margin:
+                picked[path] = [found[order[0]]]
+    return picked
+
+
 def frozen_views(
     tuner: TowerTuner, paths: Sequence[Path], boxes: Mapping[Path, list[Box]]
 ) -> dict[Path, torch.Tensor]:
@@ -421,13 +465,21 @@ def finetune(
         options: How long and how hard to train.
         out: Where the learnt weights go, as safetensors with a JSON beside them.
         negatives: The gallery photos of each toy no buyer photo shows.
-        crowded: Buyer photos with other toys beside the bought one; they train on
-            the whole view only, as their surest toy may be another.
+        crowded: Buyer photos with other toys beside the bought one; a training
+            photo trains on the box `bought_boxes` picks, or on the whole view
+            only when the pick is unclear, as its surest toy may be another.
         same: Listings of one product under several keys, never in one batch.
     """
     rng = random.Random(options.seed)
     torch.manual_seed(options.seed)
-    boxes = {path: [] if path in crowded else list(b) for path, b in boxes.items()}
+    # Held-out crowded photos keep the whole view only: picking their box by their
+    # own product would grade validation with the answer.
+    picked = bought_boxes(tuner, train, boxes, crowded)
+    log.info("bought toys boxed", photos=len(picked), crowded=len(crowded))
+    boxes = {
+        path: picked.get(path, []) if path in crowded else list(b)
+        for path, b in boxes.items()
+    }
     products = [*train, *held_out]
     # Augmented buyer views pass the frozen blocks at every step, so training buyer
     # photos need no cache then.
@@ -444,7 +496,7 @@ def finetune(
             Counter(f"train_{p.source}" for p in train)
             + Counter(f"val_{p.source}" for p in held_out)
         )
-        | {"negatives": len(negatives)},
+        | {"negatives": len(negatives), "crowded_boxed": len(picked)},
     )
     log.info("baseline validated", **_rounded(report.baseline), products=len(train))
     blocks = [p for n, p in tuner.trainable().items() if ".head." not in f".{n}"]
