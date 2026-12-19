@@ -78,6 +78,15 @@ def test_judge_counts_the_received_card_shown_as_another_toy() -> None:
     assert judge(query(1, in_base=False), main, [other]) is Outcome.FALSE_MATCH
 
 
+def test_judge_counts_the_buyers_own_card_on_a_blank_photo_as_right() -> None:
+    """A photo thought unrecognisable is right when its answer is the buyer's card."""
+    blank = query(1, in_base=False)
+
+    assert judge(blank, decision(Verdict.FOUND, 1)) is Outcome.EXACT
+    assert judge(blank, decision(Verdict.AMBIGUOUS, 1, 2)) is Outcome.FALSE_MATCH
+    assert judge(blank, decision(Verdict.FOUND, 2)) is Outcome.FALSE_MATCH
+
+
 def ranked(nm_id: int, scores: tuple[float, ...], *, in_base: bool) -> RankedQuery:
     """Build a query whose ranking puts card `nm_id` first when it is in the base."""
     others = (nm for nm in range(100, 200) if nm != nm_id)
@@ -335,6 +344,18 @@ def test_edge_report_judges_several_toys_and_none() -> None:
     assert (edges.single, edges.extra_items) == (1, 0.0)
     assert (edges.no_toy, edges.no_toy_quiet, edges.no_toy_flagged) == (1, 1.0, 0.0)
     assert (edges.no_toy_unclear, edges.toy_flagged, edges.toy_unclear) == (0, 0, 0)
+
+
+def test_edge_report_counts_a_blank_photo_shown_its_own_card_as_quiet() -> None:
+    """Only a card other than the buyer's is a wrong answer on a blank photo."""
+    own = RankedQuery(
+        query(1, in_base=False), ranked(1, (0.9, 0.2), in_base=True).ranked
+    )
+    other = ranked(2, (0.9, 0.2), in_base=False)
+
+    edges = edge_report([], [own, other], Thresholds(0.5, 0.05))
+
+    assert (edges.no_toy, edges.no_toy_quiet) == (2, 0.5)
 
 
 def test_edge_report_counts_toys_too_murky_to_make_out() -> None:

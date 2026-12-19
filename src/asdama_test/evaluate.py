@@ -91,10 +91,14 @@ def judge(query: Query, decision: Decision, others: Sequence[Decision] = ()) -> 
             when one of them shows it, since the photo is then answered toy by toy.
     """
     if not query.in_base:
+        if decision.verdict is Verdict.NOT_FOUND:
+            return Outcome.REJECTED
+        # A photo labelled as showing no toy to recognise, answered with exactly the
+        # buyer's card, was recognisable after all: the shop got the right answer.
+        shown = [candidate.nm_id for candidate in decision.candidates]
+        found = decision.verdict is Verdict.FOUND
         return (
-            Outcome.REJECTED
-            if decision.verdict is Verdict.NOT_FOUND
-            else Outcome.FALSE_MATCH
+            Outcome.EXACT if found and shown == [query.nm_id] else Outcome.FALSE_MATCH
         )
     if decision.verdict is Verdict.NOT_FOUND:
         return Outcome.MISSED
@@ -283,7 +287,7 @@ class EdgeReport:
         multi_found: Share of `multi` whose received card is among the answers.
         multi_items: Mean number of toys answered on `multi`.
         no_toy: Photos with no toy to recognise.
-        no_toy_quiet: Share of `no_toy` that were shown no card at all.
+        no_toy_quiet: Share of `no_toy` shown no card but the buyer's own.
         no_toy_flagged: Share of `no_toy` reported as having no toy.
         no_toy_unclear: Share of `no_toy` reported as a toy that cannot be made out.
         toy_flagged: Share of labelled photos of a toy reported as having none.
@@ -348,7 +352,10 @@ def edge_report(
             else 0.0
         ),
         no_toy=len(no_toy),
-        no_toy_quiet=_share(not result.answers for result in blank_results),
+        no_toy_quiet=_share(
+            shown(result) <= {r.query.nm_id}
+            for r, result in zip(no_toy, blank_results, strict=True)
+        ),
         no_toy_flagged=told(blank_results, PhotoVerdict.NO_TOY),
         no_toy_unclear=told(blank_results, PhotoVerdict.UNCLEAR),
         toy_flagged=told(toy_results, PhotoVerdict.NO_TOY),

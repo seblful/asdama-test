@@ -207,7 +207,7 @@ export const ReadSummaryResponse = zod.object({
   "multi_found": zod.number().describe('Share of them whose card was answered'),
   "multi_items": zod.number().describe('Mean number of toys answered on them'),
   "no_toy": zod.int().describe('Photos with no toy to recognise'),
-  "no_toy_quiet": zod.number().describe('Share of them shown no card at all'),
+  "no_toy_quiet": zod.number().describe('Share of them shown no card but the buyer\'s own'),
   "no_toy_flagged": zod.number().describe('Share of them reported as no toy'),
   "no_toy_unclear": zod.number().describe('Share of them reported as a toy that cannot be made out'),
   "toy_flagged": zod.number().describe('Share of labelled photos of a toy wrongly reported as no toy'),

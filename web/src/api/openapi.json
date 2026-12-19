@@ -454,7 +454,7 @@
           "no_toy_quiet": {
             "type": "number",
             "title": "No Toy Quiet",
-            "description": "Share of them shown no card at all"
+            "description": "Share of them shown no card but the buyer's own"
           },
           "no_toy_flagged": {
             "type": "number",

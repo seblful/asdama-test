@@ -26,15 +26,38 @@ test("a false match outside the base names the series nearby", () => {
   expect(screen.getByText(/там есть товары той же серии/)).toBeDefined();
 });
 
-test("a photo whose toy cannot be recognised is right only with no card", () => {
+test("a photo whose toy cannot be recognised is right with no card or its own", () => {
   const photo = makePhoto({ scene: "no_toy" });
 
-  render(<TruthCheck checked={makeChecked({ photo, outcome: "rejected" })} />);
-
+  const { unmount } = render(
+    <TruthCheck checked={makeChecked({ photo, outcome: "rejected" })} />,
+  );
   expect(
     screen.getByText(
       "Ответ верный: игрушку на фото не узнать, и карточка не показана",
     ),
   ).toBeDefined();
-  expect(screen.getByText(/верный ответ: ничего не показывать/)).toBeDefined();
+  expect(
+    screen.getByText(/верно ничего не показывать или показать её/),
+  ).toBeDefined();
+  unmount();
+
+  render(<TruthCheck checked={makeChecked({ photo, outcome: "exact" })} />);
+  expect(
+    screen.getByText(
+      "Ответ верный: игрушку на фото трудно узнать, но показана карточка покупателя",
+    ),
+  ).toBeDefined();
+});
+
+test("a photo whose toy cannot be recognised is wrong with another card", () => {
+  const photo = makePhoto({ scene: "no_toy" });
+
+  render(
+    <TruthCheck checked={makeChecked({ photo, outcome: "false_match" })} />,
+  );
+
+  expect(
+    screen.getByText("Ошибка: игрушку на фото не узнать, но показана карточка"),
+  ).toBeDefined();
 });

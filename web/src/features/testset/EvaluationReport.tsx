@@ -100,7 +100,7 @@ function EdgeCases({ edges }: { edges: EdgeSummary }) {
           hint={`из ${edges.single} фото одной игрушки`}
         />
         <StatTile
-          label="Игрушку не узнать — карточка не показана"
+          label="Игрушку не узнать — чужая карточка не показана"
           value={formatPercent(edges.no_toy_quiet)}
           hint={`из ${edges.no_toy} фото: закрытые коробки, пакеты, размытые кадры; на ${formatPercent(edges.no_toy_unclear)} из них сказано «игрушку не рассмотреть»`}
         />

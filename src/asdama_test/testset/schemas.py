@@ -40,7 +40,9 @@ class EdgeSummary(BaseModel):
     multi_found: float = Field(description="Share of them whose card was answered")
     multi_items: float = Field(description="Mean number of toys answered on them")
     no_toy: int = Field(description="Photos with no toy to recognise")
-    no_toy_quiet: float = Field(description="Share of them shown no card at all")
+    no_toy_quiet: float = Field(
+        description="Share of them shown no card but the buyer's own"
+    )
     no_toy_flagged: float = Field(description="Share of them reported as no toy")
     no_toy_unclear: float = Field(
         description="Share of them reported as a toy that cannot be made out"

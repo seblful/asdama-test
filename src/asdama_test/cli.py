@@ -971,7 +971,9 @@ def _edge_table(edges: EdgeReport) -> Table:
     )
     table.add_row("несколько игрушек: игрушек в ответе", "", f"{edges.multi_items:.1f}")
     table.add_row(
-        "нет игрушки: ни одной карточки", str(edges.no_toy), f"{edges.no_toy_quiet:.0%}"
+        "нет игрушки: ни одной чужой карточки",
+        str(edges.no_toy),
+        f"{edges.no_toy_quiet:.0%}",
     )
     table.add_row("нет игрушки: так и сказано", "", f"{edges.no_toy_flagged:.0%}")
     table.add_row(

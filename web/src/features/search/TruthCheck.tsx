@@ -5,13 +5,22 @@ import { OUTCOMES } from "../testset/outcomes";
 /** The outcome of a photo whose toy cannot be recognised, which no card is right for. */
 const NO_TOY_VERDICTS = {
   quiet: "Ответ верный: игрушку на фото не узнать, и карточка не показана",
+  own: "Ответ верный: игрушку на фото трудно узнать, но показана карточка покупателя",
   shown: "Ошибка: игрушку на фото не узнать, но показана карточка",
 } as const;
+
+/** Which no-toy verdict an outcome is: nothing shown, the buyer's card, or another. */
+function noToyVerdict(outcome: CheckedAnswer["outcome"]): string {
+  if (outcome === "rejected") {
+    return NO_TOY_VERDICTS.quiet;
+  }
+  return outcome === "exact" ? NO_TOY_VERDICTS.own : NO_TOY_VERDICTS.shown;
+}
 
 /** Where the buyer's card is relative to the base, which says what a right answer is. */
 function whereTheCardIs({ photo }: CheckedAnswer): string {
   if (photo.scene === "no_toy") {
-    return "но на фото её не узнать — верный ответ: ничего не показывать";
+    return "на фото её трудно узнать — верно ничего не показывать или показать её";
   }
   if (photo.truth.in_base) {
     return "есть в тестовой базе";
@@ -29,7 +38,7 @@ export function TruthCheck({ checked }: { checked: CheckedAnswer }) {
   const { tone } = OUTCOMES[checked.outcome];
   const blank = checked.photo.scene === "no_toy";
   const verdict = blank
-    ? NO_TOY_VERDICTS[checked.outcome === "rejected" ? "quiet" : "shown"]
+    ? noToyVerdict(checked.outcome)
     : OUTCOMES[checked.outcome].verdict;
   const truth = checked.photo.truth;
   return (

@@ -202,7 +202,7 @@ export interface EdgeSummary {
   multi_items: number;
   /** Photos with no toy to recognise */
   no_toy: number;
-  /** Share of them shown no card at all */
+  /** Share of them shown no card but the buyer's own */
   no_toy_quiet: number;
   /** Share of them reported as no toy */
   no_toy_flagged: number;
