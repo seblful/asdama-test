@@ -39,7 +39,11 @@ def load_context(settings: Settings, encoder: PhotoEncoder) -> AppContext:
     """
     layout = DataLayout(settings.data.dir)
     split = Split.load(layout.split)
-    cards = {card.nm_id: card for card in read_jsonl(layout.cards, Card)}
+    # Unlisted variants too: a held-out photo with no toy can be of one of them.
+    listed = read_jsonl(layout.cards, Card)
+    if layout.unlisted_cards.exists():
+        listed += read_jsonl(layout.unlisted_cards, Card)
+    cards = {card.nm_id: card for card in listed}
     catalog = Catalog(layout, cards, split.base)
     probe = load_probe(settings.model.clarity, encoder.embedder.model_name)
     base_cards = [cards[nm_id] for nm_id in split.base]

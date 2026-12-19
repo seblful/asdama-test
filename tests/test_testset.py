@@ -3,8 +3,10 @@
 import csv
 import json
 
-from asdama_test.dataset import DataLayout
+from asdama_test.dataset import DataLayout, write_jsonl
+from asdama_test.labels import PhotoLabel
 from asdama_test.split import Split
+from tests.fakes import make_card, save_photo
 from tests.served import serve
 
 
@@ -24,6 +26,28 @@ def test_held_out_photos_carry_their_label_and_outcome(evaluated: DataLayout) ->
         assert photo["sibling_in_base"] == query.sibling_in_base
         assert photo["outcome"] == outcomes[query.photo]
     assert {photo["truth"]["in_base"] for photo in photos} == {True, False}
+
+
+def test_photo_of_an_unlisted_variant_is_held_out(evaluated: DataLayout) -> None:
+    """A labelled photo with no toy of an unlisted variant names that variant."""
+    write_jsonl(evaluated.unlisted_cards, [make_card(99, title="Снятая фигурка")])
+    photo = save_photo(evaluated.review_photo("gone", 0), (128, 128, 128))
+    blank = PhotoLabel(
+        photo=photo.relative_to(evaluated.root).as_posix(),
+        product=99,
+        verdict="unusable",
+        packaged=True,
+        agreed=True,
+    )
+    write_jsonl(evaluated.labels, [blank])
+
+    with serve(evaluated.root) as client:
+        response = client.get("/api/testset")
+
+    assert response.status_code == 200
+    truths = {photo["truth"]["nm_id"]: photo["truth"] for photo in response.json()}
+    assert truths[99]["title"] == "Снятая фигурка"
+    assert truths[99]["in_base"] is False
 
 
 def test_held_out_photo_image_is_the_review_photo(evaluated: DataLayout) -> None:
