@@ -9,7 +9,7 @@ the card is to buyer photos in general, both averaged over nearest neighbours.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
@@ -17,11 +17,14 @@ from typing import TYPE_CHECKING, Final, Self
 import numpy as np
 
 from asdama_test.dataset import Card, DataLayout
+from asdama_test.logging import get_logger
 from asdama_test.matcher import Candidate
 
 # vision imports torch, which takes seconds to load; searching needs none of it.
 if TYPE_CHECKING:
     from asdama_test.vision import PhotoEncoder
+
+log = get_logger(__name__)
 
 NEIGHBOURS: Final = 10
 _VECTORS: Final = "vectors.npz"
@@ -39,6 +42,8 @@ class CatalogIndex:
         hubness: For each card, its mean similarity to its nearest reference
             buyer photos: how readily it matches photos of other toys.
         embedder: The model that made the vectors; queries must use the same one.
+        detector: The detector whose crops are among the vectors, by its weights'
+            digest; None for an index saved before it was recorded.
     """
 
     nm_ids: tuple[int, ...]
@@ -46,6 +51,7 @@ class CatalogIndex:
     vectors: np.ndarray
     hubness: np.ndarray
     embedder: str
+    detector: str | None = None
 
     def view_similarities(self, queries: np.ndarray) -> np.ndarray:
         """Return, for each of the query's views, each card's best cosine similarity."""
@@ -85,22 +91,51 @@ class CatalogIndex:
             vectors=self.vectors,
             hubness=self.hubness,
         )
-        meta = {"embedder": self.embedder, "nm_ids": list(self.nm_ids)}
+        meta = {
+            "embedder": self.embedder,
+            "detector": self.detector,
+            "nm_ids": list(self.nm_ids),
+        }
         (folder / _META).write_text(
             json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
 
     @classmethod
-    def load(cls, folder: Path) -> Self:
-        """Read an index written by `save`."""
+    def load(cls, folder: Path, *, base: Collection[int] | None = None) -> Self:
+        """Read an index written by `save`.
+
+        Args:
+            folder: Where the index was saved.
+            base: The cards the index must hold, the split's base; None checks none.
+
+        Raises:
+            ValueError: The index holds other cards than `base`.
+        """
         meta = json.loads((folder / _META).read_text(encoding="utf-8"))
+        if base is not None and set(meta["nm_ids"]) != set(base):
+            missing = len(set(base) - set(meta["nm_ids"]))
+            extra = len(set(meta["nm_ids"]) - set(base))
+            msg = (
+                f"the index in {folder} is not of the split's base: {missing} cards "
+                f"missing, {extra} not in it; rebuild it with build-index"
+            )
+            raise ValueError(msg)
         with np.load(folder / _VECTORS) as arrays:
             owners, vectors, hubness = (
                 arrays["owners"],
                 arrays["vectors"],
                 arrays["hubness"],
             )
-        return cls(tuple(meta["nm_ids"]), owners, vectors, hubness, meta["embedder"])
+        if "detector" not in meta:
+            log.warning("the index does not name its detector, rebuild it to check")
+        return cls(
+            tuple(meta["nm_ids"]),
+            owners,
+            vectors,
+            hubness,
+            meta["embedder"],
+            meta.get("detector"),
+        )
 
 
 def _nearest_mean(similarities: np.ndarray, axis: int) -> np.ndarray:
@@ -140,6 +175,7 @@ def build_index(
         vectors=encoded.vectors,
         hubness=np.zeros(len(cards), dtype=np.float32),
         embedder=encoder.embedder.model_name,
+        detector=encoder.detector,
     )
     if not reference:
         return index
@@ -153,4 +189,5 @@ def build_index(
         index.vectors,
         _nearest_mean(matrix, axis=0).astype(np.float32),
         index.embedder,
+        index.detector,
     )

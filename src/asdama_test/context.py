@@ -53,7 +53,12 @@ def load_context(settings: Settings, encoder: PhotoEncoder) -> AppContext:
     checker = None if gemini is None else CachedChecker(gemini, layout.gemini_checks)
     checked = Thresholds(settings.check.accept, settings.check.margin)
     finder = PhotoFinder(
-        Searcher(encoder, CatalogIndex.load(layout.index_dir), probe, checker),
+        Searcher(
+            encoder,
+            CatalogIndex.load(layout.index_dir, base=split.base),
+            probe,
+            checker,
+        ),
         Thresholds(settings.match.accept, settings.match.margin, checked),
         catalog,
     )

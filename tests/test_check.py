@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -275,3 +276,27 @@ def test_cache_asks_each_question_once(tmp_path: Path) -> None:
     cache.check(PHOTO, [1, 2], [(0, 0, 9, 9), (10, 10, 19, 19)])
     cache.check(PHOTO, [1, 2], [(0, 0, 9, 9)])
     assert inner.calls == 4
+
+
+def test_the_fingerprint_covers_what_the_cards_show(
+    cards: dict[int, CardEvidence], tmp_path: Path
+) -> None:
+    """A renamed card asks again; the same data in another folder does not."""
+    model = TestModel(custom_output_args={"product": "A"})
+    renamed = cards | {1: replace(cards[1], title="Фигурка 1, синяя")}
+    moved = {
+        nm_id: replace(
+            card,
+            pictures=tuple(
+                tmp_path / "copy" / p.parent.name / p.name for p in card.pictures
+            ),
+        )
+        for nm_id, card in cards.items()
+    }
+
+    def fingerprint(evidence: dict[int, CardEvidence]) -> str:
+        return GeminiChecker(model, evidence, timeout=10).fingerprint
+
+    assert fingerprint(renamed) != fingerprint(cards)
+    assert fingerprint(dict(reversed(cards.items()))) == fingerprint(cards)
+    assert fingerprint(moved) == fingerprint(cards)

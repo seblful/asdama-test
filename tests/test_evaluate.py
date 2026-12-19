@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from asdama_test.evaluate import (
+    CheckCount,
     Outcome,
     RankedQuery,
     blank_queries,
@@ -25,6 +26,7 @@ from asdama_test.search import PhotoRanking, Searcher, ToyRanking, checked
 from asdama_test.split import Query, Split, make_split
 from asdama_test.vision import PhotoEncoder
 from tests.fakes import (
+    ChoosyChecker,
     ColorEmbedder,
     FirstCardChecker,
     make_card,
@@ -174,8 +176,20 @@ def test_calibrate_prefers_a_checked_margin_when_it_costs_nothing() -> None:
 
     thresholds = calibrate(queries, base=Thresholds(0.45, 0.05))
 
+    # Wider than the search's own grid, which stops at 0.1: chances sit near 0 or 1.
     assert thresholds.checked is not None
-    assert thresholds.checked.margin == 0.1
+    assert thresholds.checked.margin == 0.5
+    assert calibrate(queries, base=Thresholds(0.45, 0.05), resamples=5) == thresholds
+
+
+def test_calibrate_with_no_checked_photo_keeps_the_search_thresholds() -> None:
+    """Every check failing (a bad key, a dead proxy) leaves the search to answer."""
+    queries = [ranked(nm, (0.9, 0.3), in_base=True) for nm in range(1, 6)]
+    queries += [ranked(nm, (0.4, 0.3), in_base=False) for nm in range(6, 11)]
+    base = Thresholds(0.45, 0.05, Thresholds(0.9, 0.1))
+
+    assert calibrate(queries, base=base) == Thresholds(0.45, 0.05)
+    assert calibrate(queries, base=base, resamples=5) == Thresholds(0.45, 0.05)
 
 
 def test_evaluation_with_a_checker_keeps_the_search_alone_too(tmp_path: Path) -> None:
@@ -202,6 +216,34 @@ def test_evaluation_with_a_checker_keeps_the_search_alone_too(tmp_path: Path) ->
     assert not any(r.ranked.main.checked for r in evaluation.searched)
     assert evaluation.thresholds.checked is not None
     assert len(checker.asked) == len(evaluation.calibration) + len(evaluation.test)
+    assert evaluation.checks["test"] == CheckCount(len(evaluation.test), 0)
+    assert set(evaluation.checks) == {"calibration", "test", "no_toy", "crowded"}
+
+
+def test_evaluation_survives_a_checker_that_never_answers(tmp_path: Path) -> None:
+    """With every check failed, the search answers alone; no photo counts as checked."""
+    cards = [make_card(nm, imt_id=nm % 3) for nm in range(1, 13)]
+    reviews = [
+        make_review(f"r{nm}-{i}", nm, nm % 3) for nm in range(1, 13) for i in range(2)
+    ]
+    colors = dict(zip(range(1, 13), palette(12), strict=True))
+    layout = write_dataset(tmp_path, cards, reviews, colors)
+    split = make_split(cards, reviews, layout, base_size=6)
+    encoder = PhotoEncoder(ColorEmbedder(), None)
+    index = build_index([c for c in cards if c.nm_id in split.base], layout, encoder)
+    checker = ChoosyChecker({}, fails=True)
+
+    evaluation = evaluate_split(
+        Searcher(encoder, index, checker=checker), split, layout.root
+    )
+
+    assert checker.asked
+    assert evaluation.thresholds.checked is None
+    assert evaluation.checks["calibration"] == CheckCount(
+        0, len(evaluation.calibration)
+    )
+    assert evaluation.checks["test"] == CheckCount(0, len(evaluation.test))
+    assert report(evaluation.test, evaluation.thresholds).in_base
 
 
 def test_cross_validation_evaluates_one_split_per_seed(tmp_path: Path) -> None:

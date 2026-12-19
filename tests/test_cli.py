@@ -21,6 +21,7 @@ from asdama_test.split import Split
 from asdama_test.training_set import TrainingSet
 from asdama_test.vision import PhotoEncoder
 from tests.fakes import (
+    ChoosyChecker,
     ColorEmbedder,
     FirstCardChecker,
     make_card,
@@ -315,6 +316,42 @@ def test_evaluate_with_a_checker_reports_the_search_alone_too(
     assert summary["test (tuned)"]["thresholds"]["checked"] is not None
     assert "test (search only)" in summary
     assert "ASDAMA_TEST_CHECK__ACCEPT=" in result.output
+    assert summary["checks"]["test"]["unchecked"] == 0
+    assert (
+        summary["checks"]["test"]["checked"]
+        == summary["test (tuned)"]["in_base"] + (summary["test (tuned)"]["not_in_base"])
+    )
+
+
+def test_evaluate_reports_even_when_every_check_fails(
+    layout: DataLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bad key or a dead proxy costs the check, never the evaluation's report."""
+    down = ChoosyChecker({}, fails=True)
+    monkeypatch.setattr(cli, "_checker", lambda *_args, **_kw: down)
+    for args in (["split", "--base-size", "6"], ["build-index"], ["evaluate"]):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+
+    summary = json.loads((layout.results / "evaluation.json").read_text("utf-8"))
+    assert summary["test (tuned)"]["thresholds"]["checked"] is None
+    assert summary["checks"]["test"]["checked"] == 0
+    assert summary["checks"]["test"]["unchecked"] > 0
+    assert "Gemini не ответил" in result.output
+
+
+def test_evaluate_refuses_an_index_of_another_split(layout: DataLayout) -> None:
+    """An index built for an older split's base is stale: rebuild it, says the CLI."""
+    assert runner.invoke(app, ["split", "--base-size", "6"]).exit_code == 0
+    assert runner.invoke(app, ["build-index"]).exit_code == 0
+    sampled = Split.load(layout.split)
+    sampled.model_copy(update={"base": sampled.base[1:]}).save(layout.split)
+
+    result = runner.invoke(app, ["evaluate"])
+
+    assert result.exit_code == 1
+    assert "build-index" in result.output
+    assert not (layout.results / "evaluation.json").exists()
 
 
 @pytest.fixture

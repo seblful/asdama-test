@@ -79,6 +79,8 @@ class FirstCardChecker:
 class HalvesDetector:
     """Detect two toys: the left and the right half of the photo."""
 
+    name = "fake/halves"
+
     def boxes(self, image: Image.Image) -> list[Box]:
         """Return both halves."""
         w, h = image.size

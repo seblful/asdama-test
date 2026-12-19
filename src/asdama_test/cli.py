@@ -199,6 +199,7 @@ def finetune(
         same_products,
         training_products,
     )
+    from asdama_test.vision import detector_name
 
     started = datetime.now()
 
@@ -246,7 +247,8 @@ def finetune(
         for label in (*ozon_labels.values(), *read_labels(layout.labels).values())
         if label.other_toys
     }
-    detector = Path(settings.model.detector).stem or "none"
+    # By the weights' content: a retrained detector keeps its file name.
+    detector = detector_name(settings.model)
     boxes = _photo_boxes(
         settings,
         layout.root,
@@ -715,6 +717,12 @@ def evaluate() -> None:
         f"Подобранные пороги: ASDAMA_TEST_MATCH__ACCEPT={tuned.accept} "
         f"ASDAMA_TEST_MATCH__MARGIN={tuned.margin}"
     )
+    for name, count in evaluation.checks.items():
+        if count.unchecked:
+            console.print(
+                f"[yellow]Gemini не ответил на {count.unchecked} фото из "
+                f"{count.checked + count.unchecked} ({name}): их нашёл поиск сам[/]"
+            )
     if tuned.checked is not None:
         console.print(
             f"Пороги проверки Gemini: ASDAMA_TEST_CHECK__ACCEPT={tuned.checked.accept} "
@@ -723,6 +731,8 @@ def evaluate() -> None:
     summary: dict[str, object] = {name: _report_json(r) for name, r in reports.items()}
     summary["checker"] = searcher.checker.fingerprint if searcher.checker else None
     summary["labelled"] = bool(labels)
+    # Photos whose check failed were answered by the search alone.
+    summary["checks"] = {name: asdict(n) for name, n in evaluation.checks.items()}
     summary["edge cases (tuned)"] = asdict(edges)
     layout.results.mkdir(parents=True, exist_ok=True)
     (layout.results / "evaluation.json").write_text(
@@ -847,10 +857,17 @@ def _searcher(settings: Settings, *, remember: bool = False) -> Searcher:
             a rerun of an evaluation asks Gemini nothing twice.
     """
     layout = DataLayout(settings.data.dir)
-    index = CatalogIndex.load(layout.index_dir)
-    encoder = _encoder(settings)
-    probe = load_probe(settings.model.clarity, encoder.embedder.model_name)
-    return Searcher(encoder, index, probe, _checker(settings, index, remember=remember))
+    base = Split.load(layout.split).base if layout.split.exists() else None
+    try:
+        index = CatalogIndex.load(layout.index_dir, base=base)
+        encoder = _encoder(settings)
+        probe = load_probe(settings.model.clarity, encoder.embedder.model_name)
+        checker = _checker(settings, index, remember=remember)
+        return Searcher(encoder, index, probe, checker)
+    except ValueError as error:
+        # A stale index or a model it was not built with: say what to rebuild.
+        console.print(f"[red]{escape(str(error))}[/]")
+        raise typer.Exit(1) from error
 
 
 def _checker(

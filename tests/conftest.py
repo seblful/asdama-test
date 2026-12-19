@@ -12,7 +12,14 @@ from asdama_test.dataset import DataLayout
 from asdama_test.logging import reset_logging
 from asdama_test.settings import Settings
 from asdama_test.vision import PhotoEncoder
-from tests.fakes import ColorEmbedder, make_card, make_review, palette, write_dataset
+from tests.fakes import (
+    ColorEmbedder,
+    HalvesDetector,
+    make_card,
+    make_review,
+    palette,
+    write_dataset,
+)
 
 _PREFIX = Settings.model_config.get("env_prefix", "").upper()
 _GEMINI_KEYS = {"GEMINI_API_KEY", "GOOGLE_API_KEY"}
@@ -51,8 +58,11 @@ def evaluated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DataLayout:
     monkeypatch.setenv("ASDAMA_TEST_DATA__DIR", str(layout.root))
     # The host's trained probe reads another model's vectors; the fake needs none.
     monkeypatch.setenv("ASDAMA_TEST_MODEL__CLARITY", "")
+    # The app serves with this detector, and an index of other crops is refused.
     monkeypatch.setattr(
-        cli, "_encoder", lambda _settings: PhotoEncoder(ColorEmbedder(), None)
+        cli,
+        "_encoder",
+        lambda _settings: PhotoEncoder(ColorEmbedder(), HalvesDetector()),
     )
     for args in (["split", "--base-size", "6"], ["build-index"], ["evaluate"]):
         result = CliRunner().invoke(cli.app, args)

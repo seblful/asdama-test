@@ -7,7 +7,14 @@ import torch
 from PIL import Image
 
 from asdama_test.settings import ModelSettings
-from asdama_test.vision import ToyFinder, detector_from_settings, letterbox
+from asdama_test.vision import (
+    NO_DETECTOR,
+    ToyFinder,
+    detector_from_settings,
+    detector_name,
+    file_digest,
+    letterbox,
+)
 
 # The fake detector is scripted the way Ultralytics exports the real one.
 pytestmark = pytest.mark.filterwarnings("ignore:.*torch.jit.script:FutureWarning")
@@ -81,3 +88,21 @@ def test_a_detector_on_disk_is_loaded(tmp_path: Path) -> None:
     finder = detector_from_settings(ModelSettings(detector=str(path), device="cpu"))
 
     assert isinstance(finder, ToyFinder)
+
+
+def test_a_detector_retrained_under_its_old_name_is_told_apart(tmp_path: Path) -> None:
+    """The detector is named by its weights, so new weights in the old file differ."""
+    path = save_detector(tmp_path, [[0.0, 0.0, 1.0, 1.0, 0.5, 0.0]])
+    settings = ModelSettings(detector=str(path), device="cpu")
+    before = detector_name(settings)
+    old = ToyFinder(path, "cpu")
+    assert before == old.name == file_digest(path) != ""
+
+    save_detector(
+        tmp_path, [[0.0, 0.0, 9.0, 9.0, 0.7, 0.0], [1.0, 1.0, 2.0, 2.0, 0.3, 0]]
+    )
+
+    assert detector_name(settings) != before
+    assert ToyFinder(path, "cpu").name != old.name
+    assert detector_name(ModelSettings(detector="")) == NO_DETECTOR
+    assert detector_name(ModelSettings(detector=str(tmp_path / "no"))) == NO_DETECTOR

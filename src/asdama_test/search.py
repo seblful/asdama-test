@@ -248,9 +248,11 @@ def answer(ranked: PhotoRanking, thresholds: Thresholds) -> SearchResult:
     whole matches nothing but one of its toys does, that toy leads the answer: the
     other toys diluted the photo's match.
 
-    A main toy whose cards a checker rescored is decided by `thresholds.checked`,
-    and the cards the checker judged are its alone to show or withhold: another
-    toy's box, matched by similarity only, cannot bring one of them back.
+    A main toy whose cards a checker rescored is decided by `thresholds.checked`.
+    A checker that turned down every card it judged has seen all the outlined toys,
+    so another toy's box, matched by similarity only, cannot bring one of them back.
+    One that picked a card says nothing against the others, since it picks only one:
+    another toy can still be one of them.
 
     Raises:
         ValueError: The main toy was checked but `thresholds` has none for chances.
@@ -258,7 +260,8 @@ def answer(ranked: PhotoRanking, thresholds: Thresholds) -> SearchResult:
     main = _decide(ranked.main, _thresholds_for(ranked.main, thresholds))
     shown = [candidate.nm_id for candidate in main.decision.candidates]
     taken = [] if ranked.main.box is None else [ranked.main.box]
-    judged = {c.nm_id for c in ranked.main.ranking} if ranked.main.checked else set()
+    turned_down = ranked.main.checked and main.decision.verdict is Verdict.NOT_FOUND
+    judged = {c.nm_id for c in ranked.main.ranking} if turned_down else set()
     best_cards = set(shown[:1]) | judged
     others: list[ToyAnswer] = []
     unmatched: list[Box] = []
@@ -375,6 +378,11 @@ class Searcher:
         if model != self.index.embedder:
             built = self.index.embedder
             msg = f"the index was built with {built}, not {model}: rebuild it"
+            raise ValueError(msg)
+        detector = self.encoder.detector
+        if self.index.detector not in {None, detector}:
+            built = self.index.detector
+            msg = f"the index has crops of detector {built}, not {detector}: rebuild it"
             raise ValueError(msg)
         if self.probe is not None and self.probe.embedder != model:
             msg = f"the probe reads {self.probe.embedder}, not {model}: retrain it"

@@ -13,7 +13,7 @@ photos with no toy to recognise, which must find nothing.
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -42,6 +42,9 @@ log = get_logger(__name__)
 # Showing the right card among several is half an answer: the buyer still has to pick.
 _AMBIGUOUS_CREDIT: Final = 0.5
 _MARGINS: Final = np.round(np.arange(0, 0.101, 0.005), 3)
+# A checker's chances sit near 0 or 1, so a margin within the search's grid never
+# leaves two cards close enough to show both: the checked margin may go much wider.
+_CHECKED_MARGINS: Final = np.round(np.arange(0, 0.501, 0.025), 3)
 # About one photo's worth of balanced score on a calibration part of ~180 photos.
 _TOLERANCE: Final = 0.01
 # Bootstrap samples that choose the cut-off on the checker's chances, which jumps
@@ -193,33 +196,46 @@ def calibrate(
         ranked: The calibration queries with their rankings.
         base: The search's thresholds, already calibrated; given, only the
             thresholds on the checked chances are tuned, from the checked queries.
+            With no checked query (every check failed), `base` comes back alone.
         resamples: How many bootstrap samples choose the acceptance level; none
             keeps the whole sample's choice.
         seed: Makes the resampling reproducible.
     """
-    chosen = _calibrate_once(ranked, base, [float(m) for m in _MARGINS])
-    if not resamples or not ranked:
+    margins = _MARGINS if base is None else _CHECKED_MARGINS
+    chosen = _calibrate_once(ranked, base, [float(m) for m in margins])
+    if chosen is None:
+        if base is None:
+            msg = "no ranked photo to calibrate the thresholds on"
+            raise ValueError(msg)
+        # A bad key or a dead proxy fails every check; the search still answers.
+        log.warning("no photo was checked, the checked thresholds stay unset")
+        return replace(base, checked=None)
+    if not resamples:
         return chosen
     margin = _own(chosen, base).margin
     rng = np.random.default_rng(seed)
-    accepts = [
-        _own(
-            _calibrate_once(
-                [ranked[i] for i in rng.integers(0, len(ranked), len(ranked))],
-                base,
-                (margin,),
-            ),
+    samples = (
+        _calibrate_once(
+            [ranked[i] for i in rng.integers(0, len(ranked), len(ranked))],
             base,
-        ).accept
+            (margin,),
+        )
         for _ in range(resamples)
-    ]
+    )
+    # When few photos were checked, a sample can hold none of them.
+    accepts = [_own(t, base).accept for t in samples if t is not None]
+    if not accepts:
+        return chosen
     return _tuned(round(float(np.median(accepts)), 4), margin, base)
 
 
 def _calibrate_once(
     ranked: Sequence[RankedQuery], base: Thresholds | None, margins: Sequence[float]
-) -> Thresholds:
-    """Return the thresholds that answer these photos best, of the margins given."""
+) -> Thresholds | None:
+    """Return the thresholds that answer these photos best, of the margins given.
+
+    None when no photo has a score to tune on.
+    """
     tops = np.unique(
         [
             r.ranking[0].score
@@ -227,6 +243,8 @@ def _calibrate_once(
             if r.ranking and (base is None or r.ranked.main.checked)
         ]
     )
+    if not len(tops):
+        return None
     accepts = np.convolve(tops, [0.5, 0.5], mode="valid") if len(tops) > 1 else tops
     grid = [
         _tuned(round(float(a), 4), float(m), base) for a in accepts for m in margins
@@ -428,6 +446,20 @@ def crowded_queries(split: Split, labels: Mapping[str, PhotoLabel]) -> list[Quer
 
 
 @dataclass(frozen=True)
+class CheckCount:
+    """How many photos of a part the checker answered, and how many it failed."""
+
+    checked: int
+    unchecked: int
+
+    @classmethod
+    def of(cls, ranked: Sequence[RankedQuery]) -> CheckCount:
+        """Count the photos whose main toy the checker rescored."""
+        done = sum(r.ranked.main.checked for r in ranked)
+        return cls(done, len(ranked) - done)
+
+
+@dataclass(frozen=True)
 class Evaluation:
     """Both parts of a split ranked, and the thresholds its calibration part chose.
 
@@ -439,6 +471,8 @@ class Evaluation:
         crowded: Labelled photos of base cards with other toys beside them.
         searched: The test photos as the search alone ranked them, when a checker
             rescored the rankings above; None without a checker.
+        checks: For each part, how many photos the checker answered and how many
+            fell back to the search alone; empty without a checker.
     """
 
     calibration: list[RankedQuery]
@@ -447,6 +481,7 @@ class Evaluation:
     no_toy: list[RankedQuery]
     crowded: list[RankedQuery]
     searched: list[RankedQuery] | None = None
+    checks: Mapping[str, CheckCount] = field(default_factory=dict)
 
     def edges(self, thresholds: Thresholds | None = None) -> EdgeReport:
         """Return how the test answers cope with several toys and with none."""
@@ -464,7 +499,9 @@ def evaluate_split(
 
     With a checker, the search's thresholds are calibrated first, on its own
     rankings; the checker then rescores every photo's best cards, and the thresholds
-    on its chances are calibrated on the same calibration photos.
+    on its chances are calibrated on the same calibration photos. When no
+    calibration photo got an answer, there is nothing to decide chances by, and
+    every part is answered by the search alone.
 
     Args:
         searcher: Searches the split's base.
@@ -481,13 +518,28 @@ def evaluate_split(
     thresholds = calibrate(calibration)
     if searcher.checker is None:
         return Evaluation(calibration, test, thresholds, no_toy, crowded)
-    searched = test
-    calibration, test, no_toy, crowded = (
-        check_queries(searcher, root, part)
-        for part in (calibration, test, no_toy, crowded)
+    parts = {
+        "calibration": calibration,
+        "test": test,
+        "no_toy": no_toy,
+        "crowded": crowded,
+    }
+    rescored = {name: check_queries(searcher, root, p) for name, p in parts.items()}
+    checks = {name: CheckCount.of(part) for name, part in rescored.items()}
+    tuned = calibrate(
+        rescored["calibration"], base=thresholds, resamples=CHECK_RESAMPLES
     )
-    thresholds = calibrate(calibration, base=thresholds, resamples=CHECK_RESAMPLES)
-    return Evaluation(calibration, test, thresholds, no_toy, crowded, searched)
+    if tuned.checked is None:
+        return Evaluation(calibration, test, tuned, no_toy, crowded, test, checks)
+    return Evaluation(
+        rescored["calibration"],
+        rescored["test"],
+        tuned,
+        rescored["no_toy"],
+        rescored["crowded"],
+        test,
+        checks,
+    )
 
 
 def check_queries(

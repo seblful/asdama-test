@@ -38,6 +38,8 @@ LOOSE = Thresholds(0, 0.1)
 class BlindDetector:
     """A detector that never sees a toy."""
 
+    name = "fake/blind"
+
     def boxes(self, image: Image.Image) -> list[Box]:
         """Return no boxes."""
         return []
@@ -266,6 +268,24 @@ def test_the_searcher_asks_the_probe_about_the_whole_photo(tmp_path: Path) -> No
     assert blue.verdict is PhotoVerdict.NOT_FOUND
 
 
+def test_an_index_of_another_detector_is_refused(searcher: Searcher) -> None:
+    """Crops of another detector's boxes make other vectors, whatever its file name."""
+    index = replace(searcher.index, detector="0123456789ab")
+
+    with pytest.raises(ValueError, match="detector 0123456789ab"):
+        Searcher(searcher.encoder, index)
+
+
+def test_an_index_that_predates_the_detector_record_is_still_read(
+    searcher: Searcher,
+) -> None:
+    """An index saved before it named its detector loads, so a demo keeps running."""
+    index = replace(searcher.index, detector=None)
+
+    assert Searcher(searcher.encoder, index).index.detector is None
+    assert searcher.index.detector == "fake/halves"
+
+
 def test_a_probe_for_another_model_is_refused(searcher: Searcher) -> None:
     """Its weights read vectors of another model, so its chances would mean nothing."""
     probe = ClarityProbe("another/model", np.zeros(3, np.float32), 0.0)
@@ -382,3 +402,15 @@ def test_another_toy_of_a_card_not_judged_is_still_answered() -> None:
     result = answer(checked(photo, [0.95, 0.1]), CHECKED)
 
     assert [toy.decision.candidates[0].nm_id for toy in result.answers] == [1, 3]
+
+
+def test_another_toy_can_be_a_card_the_checker_passed_over() -> None:
+    """A checker that picks one card leaves the others free for the other toys."""
+    left, right = (0, 0, 10, 10), (10, 0, 20, 10)
+    main = ToyRanking(left, (Candidate(1, 0.8), Candidate(2, 0.5)))
+    other = ToyRanking(right, (Candidate(2, 0.9), Candidate(1, 0.4)))
+    photo = PhotoRanking(main, (other,), (left, right), detector_ran=True)
+
+    result = answer(checked(photo, [0.95, 0.03]), CHECKED)
+
+    assert [toy.decision.candidates[0].nm_id for toy in result.answers] == [1, 2]

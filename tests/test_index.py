@@ -1,5 +1,6 @@
 """Tests for the catalog index and how photos become its vectors."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -8,7 +9,7 @@ from PIL import Image
 
 from asdama_test.dataset import DataLayout
 from asdama_test.index import CatalogIndex, build_index
-from asdama_test.vision import PhotoEncoder, Views
+from asdama_test.vision import NO_DETECTOR, PhotoEncoder, Views
 from tests.fakes import ColorEmbedder, HalvesDetector, make_card, save_photo
 
 RED, GREEN, BLUE = (255, 0, 0), (0, 255, 0), (0, 0, 255)
@@ -135,3 +136,41 @@ def test_encoder_tags_each_vector_with_its_photo(tmp_path: Path) -> None:
 
     assert encoded.owners.tolist() == [0, 0, 0, 1, 1, 1, 2, 2, 2]
     assert encoded.of(1).shape == (3, 3)
+
+
+def test_index_names_the_detector_it_was_built_with(tmp_path: Path) -> None:
+    """The crops' detector is saved with the index; without one, none is named."""
+    layout = DataLayout(tmp_path)
+    save_photo(layout.card_photo(1, 1), RED)
+    cards = [make_card(1)]
+
+    cropped = build_index(
+        cards, layout, PhotoEncoder(ColorEmbedder(), HalvesDetector(), "both")
+    )
+    whole = build_index(
+        cards, layout, PhotoEncoder(ColorEmbedder(), HalvesDetector(), "full")
+    )
+    cropped.save(tmp_path / "index")
+
+    assert CatalogIndex.load(tmp_path / "index").detector == "fake/halves"
+    assert whole.detector == NO_DETECTOR
+
+
+def test_an_index_saved_before_the_detector_was_named_loads(tmp_path: Path) -> None:
+    """An older index has no detector to compare: None, not a refusal."""
+    index_of([0], unit([1, 0]), [0.0]).save(tmp_path)
+    meta = tmp_path / "index.json"
+    saved = json.loads(meta.read_text(encoding="utf-8"))
+    del saved["detector"]
+    meta.write_text(json.dumps(saved), encoding="utf-8")
+
+    assert CatalogIndex.load(tmp_path).detector is None
+
+
+def test_an_index_of_another_base_is_refused(tmp_path: Path) -> None:
+    """An index left over from an older split would search the wrong cards."""
+    index_of([0, 1], unit([1, 0], [0, 1]), [0.1, 0.3]).save(tmp_path)
+
+    assert CatalogIndex.load(tmp_path, base=[20, 10]).nm_ids == (10, 20)
+    with pytest.raises(ValueError, match="1 cards missing, 1 not in it"):
+        CatalogIndex.load(tmp_path, base=[10, 30])

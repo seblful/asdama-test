@@ -6,6 +6,8 @@ removes most of that; the whole photo is embedded as well, as a fallback for
 photos the detector misreads, and a card scores its best-matching view.
 """
 
+import functools
+import hashlib
 import json
 import warnings
 from collections.abc import Iterator, Sequence
@@ -34,6 +36,8 @@ Views = Literal["full", "crops", "both"]
 
 _BATCH: Final = 16
 _PROGRESS_EVERY: Final = 4 * _BATCH
+# What an index or a box cache records when no detector cropped the photos.
+NO_DETECTOR: Final = "none"
 
 
 def resolve_device(device: str) -> str:
@@ -73,6 +77,8 @@ class ImageEmbedder(Protocol):
 
 class ToyDetector(Protocol):
     """Anything that finds the toys in a photo."""
+
+    name: str
 
     def boxes(self, image: Image.Image) -> list[Box]:
         """Return the boxes of the detected toys, most confident first."""
@@ -177,6 +183,8 @@ class ToyFinder:
         self._threshold = threshold
         self._max_crops = max_crops
         self._size = size
+        # By content, not file name: a retrained detector is often saved over the old.
+        self.name = file_digest(path)
 
     @torch.inference_mode()
     def boxes(self, image: Image.Image) -> list[Box]:
@@ -304,6 +312,13 @@ class PhotoEncoder:
         """Tell whether a detector looks for the toys in each photo."""
         return self._cropper is not None and self._views != "full"
 
+    @property
+    def detector(self) -> str:
+        """Name the detector whose crops the vectors include, or `NO_DETECTOR`."""
+        if self._cropper is None or not self.detects:
+            return NO_DETECTOR
+        return self._cropper.name
+
     def boxes(self, image: Image.Image) -> list[Box]:
         """Return where the toys are, most confident first; none if crops go unused."""
         if self._cropper is None or not self.detects:
@@ -371,6 +386,34 @@ def existing_adapter(path: str) -> Path | None:
         log.warning("adapter not found, using the base model", adapter=path)
         return None
     return adapter
+
+
+def file_digest(path: Path) -> str:
+    """Return a short SHA-256 of a file's bytes, read again only when the file changes.
+
+    Args:
+        path: The file, such as a model's weights.
+    """
+    stat = path.stat()
+    return _digest(path.resolve(), stat.st_mtime_ns, stat.st_size)
+
+
+@functools.cache
+def _digest(path: Path, mtime_ns: int, size: int) -> str:
+    """Hash the file; its time and size key the cache, so an edited file is reread."""
+    sha = hashlib.sha256()
+    with path.open("rb") as weights:
+        for chunk in iter(lambda: weights.read(1 << 20), b""):
+            sha.update(chunk)
+    return sha.hexdigest()[:12]
+
+
+def detector_name(settings: ModelSettings) -> str:
+    """Name the detector the settings load, by its weights; `NO_DETECTOR` if none."""
+    path = Path(settings.detector)
+    if not settings.detector or not path.exists():
+        return NO_DETECTOR
+    return file_digest(path)
 
 
 def detector_from_settings(settings: ModelSettings) -> ToyFinder | None:

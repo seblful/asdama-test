@@ -14,14 +14,17 @@ the question becomes whether any of those toys is a card's product: the buyer's 
 toy need not be the one the photo is mostly about.
 """
 
+import ast
 import asyncio
 import hashlib
+import inspect
 import io
 import json
 import os
 import string
+import textwrap
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
@@ -206,9 +209,12 @@ class GeminiChecker:
         )
         said = (
             f"{INSTRUCTIONS}{ONE_TOY}{SEVERAL_TOYS}"
-            f"{CARD_PICTURES}{_PICTURE_SIDE}{_CARD_RESOLUTION}"
+            f"{CARD_PICTURES}{_PHOTO_SIDE}{_PICTURE_SIDE}{_CARD_RESOLUTION}"
         )
-        digest = hashlib.sha256(f"{said}{questions}".encode()).hexdigest()
+        shown = _code_digest(prompt, outlined, _jpeg)
+        digest = hashlib.sha256(
+            f"{said}{questions}{shown}{_evidence_digest(cards)}".encode()
+        ).hexdigest()
         self._fingerprint = f"{model.system}:{model.model_name}:{digest[:12]}"
         self._loop = asyncio.new_event_loop()
         threading.Thread(
@@ -217,7 +223,11 @@ class GeminiChecker:
 
     @property
     def fingerprint(self) -> str:
-        """Name the model and the questions, which together decide the answers."""
+        """Name the model, the questions and the cards' evidence, which decide answers.
+
+        The code that lays out the request counts too, so a new prompt layout, image
+        size or card title asks again rather than replaying an answer to another.
+        """
         return self._fingerprint
 
     def check(
@@ -348,6 +358,42 @@ def checker_from_settings(
     via = "setting" if proxy else "environment"
     log.info("card check on", model=settings.model, proxy=via)
     return GeminiChecker(model, evidence, timeout or settings.timeout)
+
+
+def _code_digest(*functions: Callable[..., object]) -> str:
+    """Return a digest of what the functions do, blind to layout, comments and docs.
+
+    A reworded docstring or a reformatted line must not throw away answers that took
+    hours of a rate-limited model to collect; a changed statement must.
+    """
+    parts = []
+    for function in functions:
+        node = ast.parse(textwrap.dedent(inspect.getsource(function))).body[0]
+        if (
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and ast.get_docstring(node) is not None
+        ):
+            node.body = node.body[1:]
+        parts.append(ast.dump(node))
+    return hashlib.sha256("".join(parts).encode()).hexdigest()
+
+
+def _evidence_digest(cards: Mapping[int, CardEvidence]) -> str:
+    """Return a digest of every card's title, colour and pictures, in article order.
+
+    A picture is named by its card folder and file, not its full path, so the same
+    data copied to another machine keeps its remembered answers.
+    """
+    rows = [
+        [
+            nm_id,
+            card.title,
+            card.color,
+            [path.relative_to(path.parent.parent).as_posix() for path in card.pictures],
+        ]
+        for nm_id, card in sorted(cards.items())
+    ]
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest()
 
 
 def _jpeg(image: Image.Image, side: int) -> bytes:
