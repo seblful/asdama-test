@@ -169,8 +169,11 @@ test("says that Gemini checks the best cards, and what the check is worth", asyn
   );
   expect(
     headline.getByText(
-      /С проверкой сбалансированная оценка — 0,889, без неё — 0,823/,
+      /С перепроверкой Gemini сбалансированная оценка — 0,889, без неё — 0,823\./,
     ),
+  ).toBeDefined();
+  expect(
+    headline.getByRole("link", { name: "на странице «Как работает»" }),
   ).toBeDefined();
   const details = screen.getByText("Подробнее для специалистов").parentElement;
   expect(details?.textContent).toContain("не меньше чем на 90%");

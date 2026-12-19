@@ -8,6 +8,7 @@ import { StatTile } from "../../ui/StatTile";
 import { StatusIcon } from "../../ui/StatusIcon";
 import { KeyNumbers } from "./KeyNumbers";
 import { OutcomeBars } from "./OutcomeBars";
+import { interleaveByCard } from "./order";
 import { IN_BASE, NOT_IN_BASE, OUTCOMES } from "./outcomes";
 import { PhotoThumb } from "./PhotoThumb";
 import { reviewPhotosQuery, summaryQuery } from "./queries";
@@ -32,10 +33,16 @@ function Headline({ totals }: { totals: EvaluationSummary }) {
       </p>
       {totals.checker && totals.search_score != null ? (
         <p className="max-w-3xl text-pretty text-zinc-600">
-          Три самые похожие карточки перепроверяет модель Gemini: она замечает
-          цвет, детали и позы, которыми отличаются похожие игрушки. С проверкой
-          сбалансированная оценка — {formatScore(totals.score)}, без неё —{" "}
-          {formatScore(totals.search_score)}.
+          С перепроверкой Gemini сбалансированная оценка —{" "}
+          {formatScore(totals.score)}, без неё —{" "}
+          {formatScore(totals.search_score)}. Что проверяет Gemini, показано{" "}
+          <Link
+            to="/how"
+            className="font-medium text-zinc-900 underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-900"
+          >
+            на странице «Как работает»
+          </Link>
+          .
         </p>
       ) : null}
     </section>
@@ -139,7 +146,7 @@ export function EvaluationReport() {
   const totals = summary.data;
   const counts = (key: Outcome) =>
     photos.data.filter((photo) => photo.outcome === key).length;
-  const shown = photos.data.filter(
+  const shown = interleaveByCard(photos.data).filter(
     (photo) => outcome === "all" || photo.outcome === outcome,
   );
   const visible = expanded ? shown : shown.slice(0, FIRST_PHOTOS);

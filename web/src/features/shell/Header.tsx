@@ -4,8 +4,8 @@ import { IconSearch } from "../../ui/icons";
 const PAGES = [
   { to: "/", label: "Поиск" },
   { to: "/how", label: "Как работает" },
-  { to: "/base", label: "База товаров" },
   { to: "/check", label: "Точность" },
+  { to: "/base", label: "База товаров" },
 ] as const;
 
 /** The bar on every page: what the app is, and its pages. */

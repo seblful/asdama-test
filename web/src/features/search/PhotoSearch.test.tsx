@@ -57,6 +57,19 @@ test("before any search, a buyer's photo of each answer is one click away", asyn
   expect(screen.queryByText("Посмотрите на примерах")).toBeNull();
 });
 
+test("the other buyer photos are left to the accuracy page", async () => {
+  stubApi({ "GET /api/testset": [PHOTO] });
+  renderWithRouter(<Page />);
+
+  expect(await screen.findByText("Посмотрите на примерах")).toBeDefined();
+  expect(
+    screen.getByRole("link", { name: "на странице «Точность»" }),
+  ).toBeDefined();
+  expect(
+    screen.queryByRole("button", { name: "стела Припять — товара нет в базе" }),
+  ).toBeNull();
+});
+
 test("an uploaded photo is searched and answered with its card", async () => {
   const fetchMock = stubApi({
     "GET /api/testset": [PHOTO],
@@ -89,13 +102,7 @@ test("a buyer's photo is searched and checked against the card they got", async 
     "GET /api/testset": [PHOTO],
     "POST /api/testset/r1-0/search": checked,
   });
-  renderWithRouter(<Page />);
-
-  await userEvent.click(
-    await screen.findByRole("button", {
-      name: "стела Припять — товара нет в базе",
-    }),
-  );
+  renderWithRouter(<Page initial="r1-0" />);
 
   expect(
     await screen.findByText("Товар не найден в тестовой базе"),

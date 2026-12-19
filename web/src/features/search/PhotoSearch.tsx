@@ -2,7 +2,6 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { ReviewPhoto } from "../../api/client";
 import { checkQuery, reviewPhotosQuery } from "../testset/queries";
-import { ReviewPhotoPicker } from "../testset/ReviewPhotoPicker";
 import { Comparison, type Subject } from "./Comparison";
 import { ExamplePhotos } from "./ExamplePhotos";
 import { uploadSearchMutation } from "./queries";
@@ -17,7 +16,8 @@ interface Upload {
 /**
  * Search for a toy by photo: one the user brings, or a buyer's photo from the
  * held-out reviews, whose answer is then checked against the card the buyer got.
- * Before either, a few of those photos stand ready as examples of each answer.
+ * Before either, a few of those photos stand ready as examples of each answer;
+ * the rest are on the accuracy page, which links each one here.
  *
  * The chosen review photo lives in the URL, so an answer can be linked to.
  */
@@ -89,29 +89,22 @@ export function PhotoSearch({
   }
 
   return (
-    <div className="space-y-14">
-      <div ref={top} className="scroll-mt-24 space-y-8">
-        <Comparison
-          key={subject?.src ?? "idle"}
-          subject={subject}
-          answer={answer}
-          pending={pending}
-          error={error}
-          onRetry={retry}
-          onFile={searchFile}
-        />
-        {reviewing && check.data && !pending ? (
-          <TruthCheck checked={check.data} />
-        ) : null}
-        {!reviewing && !upload ? (
-          <ExamplePhotos photos={photos.data} onSelect={searchReview} />
-        ) : null}
-      </div>
-      <ReviewPhotoPicker
-        photos={photos.data}
-        selectedId={photoId}
-        onSelect={searchReview}
+    <div ref={top} className="scroll-mt-24 space-y-8">
+      <Comparison
+        key={subject?.src ?? "idle"}
+        subject={subject}
+        answer={answer}
+        pending={pending}
+        error={error}
+        onRetry={retry}
+        onFile={searchFile}
       />
+      {reviewing && check.data && !pending ? (
+        <TruthCheck checked={check.data} />
+      ) : null}
+      {!reviewing && !upload ? (
+        <ExamplePhotos photos={photos.data} onSelect={searchReview} />
+      ) : null}
     </div>
   );
 }

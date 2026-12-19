@@ -9,7 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("leads with the shop's numbers, then measures each step", async () => {
+test("measures each step, leaving the overall numbers to the accuracy page", async () => {
   stubApi({
     "GET /api/testset/summary": makeSummary({
       photos_in_base: 72,
@@ -20,8 +20,10 @@ test("leads with the shop's numbers, then measures each step", async () => {
   });
   renderWithQueries(<PipelineOverview />);
 
-  expect(await screen.findByText("Находит товар из базы")).toBeDefined();
-  expect(screen.getByText("товаров из базы найдено точно")).toBeDefined();
+  expect(
+    await screen.findByText("товаров из базы найдено точно"),
+  ).toBeDefined();
+  expect(screen.queryByText("Находит товар из базы")).toBeNull();
 });
 
 test("shows the steps alone before the evaluation ran", async () => {
