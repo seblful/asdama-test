@@ -7,7 +7,7 @@ import json
 import statistics
 import sys
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -50,7 +50,7 @@ from asdama_test.settings import Settings
 from asdama_test.split import Split, make_split
 
 if TYPE_CHECKING:
-    from asdama_test.training_set import Source
+    from asdama_test.training_set import SharedPictures, Source
     from asdama_test.vision import PhotoEncoder
 
 app = typer.Typer(
@@ -172,6 +172,12 @@ def finetune(
     negatives: Annotated[
         int, typer.Option(min=0, help="Unshown Ozon toys per step as wrong answers.")
     ] = 24,
+    lookalikes: Annotated[
+        float,
+        typer.Option(
+            min=0, max=1, help="Share of a batch for variants of its figures."
+        ),
+    ] = 0.5,
     augment: Annotated[
         bool, typer.Option(help="Show buyer views freshly augmented at each step.")
     ] = True,
@@ -186,9 +192,11 @@ def finetune(
     from asdama_test.finetune import finetune as train
     from asdama_test.training_set import (
         TrainingSet,
+        distinctive,
         negative_galleries,
         ozon_toy_groups,
         products_by_part,
+        same_products,
         training_products,
     )
 
@@ -205,11 +213,24 @@ def finetune(
     ozon_labels = read_labels(ozon.labels)
     toys = training_products(ozon, ozon_products, ozon_labels)
     cards = read_jsonl(layout.cards, Card) + read_jsonl(layout.unlisted_cards, Card)
+    shared = _shared_pictures(layout, ozon, ozon_products, cards)
+    # A picture several listings share is no product's own right answer.
     galleries: dict[tuple[Source, int], tuple[Path, ...]] = {
-        ("ozon", toy.key): toy.gallery for toy in toys
+        ("ozon", toy.key): distinctive(toy.gallery, shared.shared) for toy in toys
     }
     galleries |= {
-        ("wildberries", card.nm_id): tuple(layout.card_photos(card)) for card in cards
+        ("wildberries", card.nm_id): distinctive(
+            layout.card_photos(card), shared.shared
+        )
+        for card in cards
+    }
+    listing_of: dict[Hashable, tuple[Source, int]] = {
+        ("ozon", int(path.parent.name)): ("ozon", toy.key)
+        for toy in toys
+        for path in toy.gallery
+    }
+    listing_of |= {
+        ("wildberries", card.nm_id): ("wildberries", card.nm_id) for card in cards
     }
     chosen = TrainingSet.load(chosen_path)
     products, held_out = products_by_part(chosen, layout.root, galleries)
@@ -217,7 +238,8 @@ def finetune(
         ozon,
         ozon_products,
         ozon_toy_groups(ozon_products),
-        {p.toy for p in chosen.photos},
+        {p.toy for p in chosen.photos} | set(chosen.twins.values()),
+        shared.shared,
     )
     crowded = {
         layout.root / label.photo
@@ -244,7 +266,7 @@ def finetune(
     name = Path(model.embedder).name
     stamp = started.strftime("%Y%m%d-%H%M")
     out = layout.models / f"{name}-ozon-wb-b{blocks}-{stamp}.safetensors"
-    options = TuneOptions(epochs, batch, lr, seed, negatives, augment)
+    options = TuneOptions(epochs, batch, lr, seed, negatives, augment, lookalikes)
     tuner = TowerTuner(model.embedder, blocks, model.device)
     result = train(
         tuner,
@@ -255,6 +277,7 @@ def finetune(
         out,
         negatives=unshown,
         crowded=crowded,
+        same=same_products(shared.links, listing_of),
     )
     table = Table(
         "эпоха", "loss", "все", "Ozon", "Wildberries", title="Top-1 на отложенных"
@@ -322,6 +345,51 @@ def train_clarity() -> None:
 
 def _rate(flags: np.ndarray) -> str:
     return f"{flags.mean():.0%}" if len(flags) else "—"
+
+
+def _fingerprints(data: Path, paths: Sequence[Path], cache: Path) -> dict[Path, int]:
+    """Return a fingerprint of each photo, computed once and then cached.
+
+    A photo is known by its path, size and modification time, so one replaced on
+    disk is fingerprinted again.
+    """
+    from asdama_test.images import fingerprint
+
+    known: dict[str, list[int]] = (
+        json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    )
+    prints: dict[Path, int] = {}
+    for path in paths:
+        stat = path.stat()
+        key = path.relative_to(data).as_posix()
+        size, modified, value = known.get(key, (-1, -1, 0))
+        if (size, modified) != (stat.st_size, stat.st_mtime_ns):
+            value = fingerprint(load_image(path))
+            known[key] = [stat.st_size, stat.st_mtime_ns, value]
+        prints[path] = value
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(known), encoding="utf-8")
+    return prints
+
+
+def _shared_pictures(
+    layout: DataLayout,
+    ozon: OzonLayout,
+    products: Sequence[OzonProduct],
+    cards: Sequence[Card],
+) -> SharedPictures:
+    """Return which seller pictures the Ozon and Wildberries listings share."""
+    from asdama_test.training_set import shared_pictures
+
+    galleries: dict[tuple[str, int], list[Path]] = {
+        ("ozon", product.sku): ozon.product_photos(product) for product in products
+    }
+    galleries |= {
+        ("wildberries", card.nm_id): layout.card_photos(card) for card in cards
+    }
+    paths = sorted({path for pictures in galleries.values() for path in pictures})
+    prints = _fingerprints(layout.root, paths, layout.cache / "fingerprints.json")
+    return shared_pictures(galleries, prints)
 
 
 def _photo_boxes(
@@ -408,7 +476,9 @@ def training_set(
         evaluated_toys,
         make_training_set,
         ozon_toy_groups,
+        toy_groups,
         training_products,
+        twin_toys,
         wildberries_photos,
     )
 
@@ -436,9 +506,12 @@ def training_set(
     toys = training_products(ozon, ozon_products, read_labels(ozon.labels))
     for path in (path for toy in toys for path in toy.buyer):
         prints[path.relative_to(layout.root).as_posix()] = fingerprint(load_image(path))
+    ozon_toy = ozon_toy_groups(ozon_products)
+    shared = _shared_pictures(layout, ozon, ozon_products, cards)
+    twins = twin_toys(shared.links, toy_groups(cards), ozon_toy)
     chosen = make_training_set(
         toys,
-        ozon_toy_groups(ozon_products),
+        ozon_toy,
         layout.root,
         wildberries,
         excluded,
@@ -446,6 +519,7 @@ def training_set(
         prints,
         holdout=holdout,
         seed=seed,
+        twins=twins,
     )
     out = layout.splits / "training.json"
     chosen.save(out)
@@ -465,6 +539,9 @@ def training_set(
     console.print(
         f"Игрушки проверки, недоступные обучению: {len(chosen.evaluated_toys)}"
     )
+    console.print(
+        f"Игрушки Wildberries, которые продаются и на Ozon: {len(chosen.twins)}"
+    )
     console.print(f"Сохранено: {out}")
 
 
@@ -477,7 +554,18 @@ def build_index() -> None:
     cards = [
         card for card in read_jsonl(layout.cards, Card) if card.nm_id in sampled.base
     ]
-    reference = [layout.root / photo for photo in sampled.reference]
+    photos = list(sampled.reference)
+    chosen_path = layout.splits / "training.json"
+    if chosen_path.exists():
+        from asdama_test.training_set import TrainingSet, untrained_reference
+
+        catalog = read_jsonl(layout.cards, Card) + read_jsonl(
+            layout.unlisted_cards, Card
+        )
+        reviews = read_jsonl(layout.reviews, Review)
+        chosen = TrainingSet.load(chosen_path)
+        photos = untrained_reference(photos, reviews, catalog, chosen)
+    reference = [layout.root / photo for photo in photos]
     index = build_catalog_index(cards, layout, _encoder(settings), reference)
     index.save(layout.index_dir)
     console.print(

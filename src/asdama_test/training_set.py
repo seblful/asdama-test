@@ -8,14 +8,20 @@ label confirms they show the card the buyer received. A buyer posting one photo
 under several reviews would leak it across the line, so photos are compared by
 fingerprint too. Whole toys, never single photos, are held out for validation, and
 each toy's side follows from a hash of its name, so adding toys moves no other toy.
+
+Many Wildberries toys are sold on Ozon too, under another title, with the same seller
+pictures. Such twins share a validation side and stay out of the wrong answers, found
+by the pictures they share; a shop's banners and size charts, which hundreds of
+listings share, link nothing.
 """
 
 import hashlib
 import random
 import re
 from collections import defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 from typing import Final, Literal, Self
 
@@ -35,6 +41,12 @@ TrainingPart = Literal["train", "val"]
 
 # A buyer posting several photos of one card adds little past this many.
 PER_CARD: Final = 10
+# A picture in this many listings is a shop banner or size chart, not one toy: the
+# pictures of one toy are shared by its few listings, banners by hundreds.
+BANNER_LISTINGS: Final = 6
+# Seven slices of a 64-bit fingerprint: two fingerprints at most six bits apart agree
+# on at least one slice, so only photos sharing a slice need comparing.
+_SLICES: Final = ((0, 9), (9, 9), (18, 9), (27, 9), (36, 9), (45, 9), (54, 10))
 
 _GALLERY_PHOTO: Final = re.compile(r"ozon/photos/products/(\d+)/")
 
@@ -97,6 +109,8 @@ class TrainingSet(BaseModel):
     photos: tuple[TrainingPhoto, ...]
     evaluated_toys: tuple[str, ...]
     excluded: Exclusions
+    # Wildberries toys sold on Ozon too, by their Ozon toy; older sets have none.
+    twins: dict[str, str] = {}
 
     def save(self, path: Path) -> None:
         """Write the training set as JSON."""
@@ -268,12 +282,14 @@ class TrainingProduct:
         buyer: Buyer photos two labelers agreed show this product.
         gallery: The product's own gallery photos.
         source: The marketplace it is sold on.
+        toy: The figure it is a variant of, shared by its other colours and sets.
     """
 
     key: int
     buyer: tuple[Path, ...]
     gallery: tuple[Path, ...]
     source: Source = "ozon"
+    toy: str = ""
 
 
 def training_products(
@@ -366,6 +382,7 @@ def negative_galleries(
     products: Sequence[OzonProduct],
     toy_of: Mapping[int, str],
     used_toys: Collection[str],
+    skip: Collection[Path] = frozenset(),
 ) -> list[tuple[Path, ...]]:
     """Return the first gallery photo of each Ozon toy no buyer photo shows.
 
@@ -377,15 +394,188 @@ def negative_galleries(
         layout: Where the Ozon photos are.
         products: Every Ozon product.
         toy_of: Each product's toy, from `ozon_toy_groups`.
-        used_toys: The toys of the training set.
+        used_toys: The toys of the training set and the Ozon twins of its
+            Wildberries toys.
+        skip: Pictures that are no toy's own, such as banners shared by many
+            listings.
     """
     first: dict[str, Path] = {}
     for product in sorted(products, key=lambda p: p.sku):
         toy = toy_of[product.sku]
-        photos = layout.product_photos(product)
+        photos = [p for p in layout.product_photos(product) if p not in skip]
         if toy not in used_toys and photos and toy not in first:
             first[toy] = photos[0]
     return [(photo,) for _, photo in sorted(first.items())]
+
+
+def same_pictures(prints: Mapping[Path, int]) -> list[list[Path]]:
+    """Return the photos grouped into pictures: copies of one picture share a group."""
+    paths = sorted(prints)
+    parent = list(range(len(paths)))
+
+    def find(node: int) -> int:
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    slices: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for index, path in enumerate(paths):
+        for shift, bits in _SLICES:
+            slices[shift, prints[path] >> shift & (1 << bits) - 1].append(index)
+    for members in slices.values():
+        for a, b in combinations(members, 2):
+            if find(a) != find(b) and same_photo(prints[paths[a]], prints[paths[b]]):
+                parent[find(a)] = find(b)
+    groups: dict[int, list[Path]] = defaultdict(list)
+    for index, path in enumerate(paths):
+        groups[find(index)].append(path)
+    return list(groups.values())
+
+
+@dataclass(frozen=True)
+class SharedPictures:
+    """Which listings share seller pictures, and which pictures are shared.
+
+    Args:
+        links: For each listing, the others that share one of its own pictures.
+        shared: Pictures in more than one listing; they cannot tell one apart.
+        banners: Pictures in so many listings that they show no particular toy.
+    """
+
+    links: Mapping[Hashable, frozenset[Hashable]]
+    shared: frozenset[Path]
+    banners: frozenset[Path]
+
+
+def shared_pictures[Key: Hashable](
+    galleries: Mapping[Key, Sequence[Path]], prints: Mapping[Path, int]
+) -> SharedPictures:
+    """Find the pictures listings share, and the listings a toy's own picture links.
+
+    Args:
+        galleries: The seller pictures of each listing.
+        prints: A fingerprint of every picture in `galleries`.
+    """
+    owner: dict[Path, set[Key]] = defaultdict(set)
+    for key, pictures in galleries.items():
+        for picture in pictures:
+            owner[picture].add(key)
+    links: dict[Hashable, set[Hashable]] = defaultdict(set)
+    shared: set[Path] = set()
+    banners: set[Path] = set()
+    for group in same_pictures({p: prints[p] for p in owner}):
+        listings = {key for picture in group for key in owner[picture]}
+        if len(listings) < 2:
+            continue
+        shared.update(group)
+        if len(listings) >= BANNER_LISTINGS:
+            banners.update(group)
+            continue
+        for key in listings:
+            links[key] |= listings - {key}
+    return SharedPictures(
+        {key: frozenset(others) for key, others in links.items()},
+        frozenset(shared),
+        frozenset(banners),
+    )
+
+
+def twin_toys(
+    links: Mapping[Hashable, Collection[Hashable]],
+    wildberries_toy: Mapping[int, str],
+    ozon_toy: Mapping[int, str],
+) -> dict[str, str]:
+    """Return the Ozon toy of each Wildberries toy whose card shares a picture there.
+
+    Args:
+        links: Listings sharing a picture, keyed `("wildberries", nm_id)` and
+            `("ozon", sku)`, from `shared_pictures`.
+        wildberries_toy: The toy of each Wildberries card, from `toy_groups`.
+        ozon_toy: The toy of each Ozon product, from `ozon_toy_groups`.
+    """
+    twins: dict[str, set[str]] = defaultdict(set)
+    for key, others in links.items():
+        if not (isinstance(key, tuple) and key[0] == "wildberries"):
+            continue
+        if key[1] not in wildberries_toy:
+            continue
+        for other in others:
+            if isinstance(other, tuple) and other[0] == "ozon" and other[1] in ozon_toy:
+                twins[wildberries_toy[key[1]]].add(ozon_toy[other[1]])
+    # One Ozon toy stands for all: those sharing a picture with it are one toy too.
+    return {name: min(toys) for name, toys in sorted(twins.items())}
+
+
+def distinctive(gallery: Sequence[Path], shared: Collection[Path]) -> tuple[Path, ...]:
+    """Return the pictures only this listing has, or all of them if it has none.
+
+    A picture of several listings, such as a series banner, would be the right
+    answer for one product and a wrong one for its neighbour in the same batch.
+    """
+    own = tuple(picture for picture in gallery if picture not in shared)
+    return own or tuple(gallery)
+
+
+def same_products[Listing: Hashable](
+    links: Mapping[Listing, Collection[Listing]],
+    listing_of: Mapping[Listing, tuple[Source, int]],
+) -> dict[tuple[Source, int], int]:
+    """Number the training products that are one product under several keys.
+
+    Args:
+        links: Listings sharing a picture, from `shared_pictures`.
+        listing_of: The training product of each listing in `links` that has one.
+
+    Returns:
+        A number for each linked product, the same for products of one group.
+    """
+    parent: dict[tuple[Source, int], tuple[Source, int]] = {}
+
+    def find(node: tuple[Source, int]) -> tuple[Source, int]:
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    for listing, others in links.items():
+        if listing not in listing_of:
+            continue
+        for other in others:
+            if other in listing_of and listing_of[other] != listing_of[listing]:
+                parent[find(listing_of[listing])] = find(listing_of[other])
+    roots = sorted({find(node) for node in list(parent)})
+    number = {root: index for index, root in enumerate(roots)}
+    return {node: number[find(node)] for node in list(parent)}
+
+
+def untrained_reference(
+    reference: Sequence[str],
+    reviews: Sequence[Review],
+    catalog: Sequence[Card],
+    chosen: TrainingSet,
+) -> list[str]:
+    """Return the reference photos of toys the embedder never trained on.
+
+    The reference photos measure how readily each card matches a stranger's photo;
+    a toy the embedder trained on is no stranger to it. Cross-validation drops those
+    toys before sampling, so the saved split's index drops them too.
+
+    Args:
+        reference: Photo paths, each in its review's folder.
+        reviews: Every collected review.
+        catalog: Every card, listed and unlisted, to tell each card's toy.
+        chosen: The training set, from `make_training_set`.
+    """
+    toy = toy_groups(catalog)
+    used = {p.toy for p in chosen.photos if p.source == "wildberries"}
+    card_of = {review.review_id: review.nm_id for review in reviews}
+    return [
+        photo
+        for photo in reference
+        if toy.get(card_of.get(Path(photo).parent.name, -1)) not in used
+    ]
 
 
 def make_training_set(
@@ -399,6 +589,7 @@ def make_training_set(
     *,
     holdout: float = 0.15,
     seed: int = 0,
+    twins: Mapping[str, str] | None = None,
 ) -> TrainingSet:
     """Split Ozon and Wildberries photos into training and validation by toy.
 
@@ -413,8 +604,12 @@ def make_training_set(
         fingerprints: A fingerprint of every photo, by its stored path.
         holdout: Share of toys, or of photos for Wildberries, kept for validation.
         seed: Makes the choice reproducible.
+        twins: The Ozon toy of each Wildberries toy sold on Ozon too, from
+            `twin_toys`; a twin whose Ozon toy trains or validates takes its side.
     """
-    held = ozon_held_out({ozon_toy[toy.key] for toy in ozon_toys}, holdout, seed)
+    twins = dict(twins or {})
+    ozon_side = {ozon_toy[toy.key] for toy in ozon_toys}
+    held = ozon_held_out(ozon_side, holdout, seed)
     photos = [
         TrainingPhoto(
             photo=path.relative_to(data).as_posix(),
@@ -428,8 +623,10 @@ def make_training_set(
     ]
     sizes: dict[str, int] = defaultdict(int)
     for _, _, name in wildberries:
-        sizes[name] += 1
+        if twins.get(name) not in ozon_side:
+            sizes[name] += 1
     val = hold_out_toys(sizes, holdout, seed)
+    val |= {name for name, twin in twins.items() if twin in held}
     photos += [
         TrainingPhoto(
             photo=photo,
@@ -447,6 +644,7 @@ def make_training_set(
         photos=tuple(photos),
         evaluated_toys=tuple(sorted(evaluation_toys)),
         excluded=exclusions.model_copy(update={"shared": shared}),
+        twins=twins,
     )
 
 
@@ -485,7 +683,8 @@ def products_by_part(
             log.warning("product without gallery left out", source=source, product=key)
             continue
         buyer = tuple(sorted(data / photo.photo for photo in photos))
-        parts[sides.pop()].append(TrainingProduct(key, buyer, gallery, source))
+        product = TrainingProduct(key, buyer, gallery, source, photos[0].toy)
+        parts[sides.pop()].append(product)
     return parts["train"], parts["val"]
 
 

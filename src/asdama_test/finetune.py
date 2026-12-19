@@ -28,7 +28,7 @@ from transformers import AutoImageProcessor, AutoModel
 
 from asdama_test.images import Box, load_image, pad_to_square
 from asdama_test.logging import get_logger
-from asdama_test.training_set import TrainingProduct
+from asdama_test.training_set import Source, TrainingProduct
 from asdama_test.vision import ToyDetector, half_is_fast, resolve_device
 
 log = get_logger(__name__)
@@ -205,6 +205,9 @@ class TuneOptions:
             answers; 0 adds none.
         augment: Whether each step shows the buyer views freshly augmented, which
             runs them through the frozen blocks every time instead of once.
+        lookalikes: Share of each batch given to other variants of a figure already
+            in it, so that colours and sets of one figure are told apart, not
+            only figures from each other.
     """
 
     epochs: int = 8
@@ -213,6 +216,7 @@ class TuneOptions:
     seed: int = 0
     negatives: int = 24
     augment: bool = True
+    lookalikes: float = 0.5
 
 
 @dataclass
@@ -230,9 +234,77 @@ class TuneReport:
     products: dict[str, int] = field(default_factory=dict)
 
     @property
-    def best(self) -> float:
-        """Return the best validation accuracy, the baseline included."""
-        return max([self.baseline["top1"], *(e["top1"] for e in self.epochs)])
+    def best(self) -> tuple[float, float]:
+        """Return the best validation top-1 and rank score, the baseline included."""
+        return max(_standing(s) for s in [self.baseline, *self.epochs])
+
+
+def _standing(scores: Mapping[str, float]) -> tuple[float, float]:
+    """Return how an epoch ranks: by top-1, ties broken by the mean reciprocal rank.
+
+    About eighty held-out photos give top-1 in steps of 1.2 points, so epochs often
+    tie; the rank of the right product separates them where top-1 cannot.
+    """
+    return scores["top1"], scores.get("mrr", 0.0)
+
+
+def batch_of(
+    train: Sequence[TrainingProduct],
+    size: int,
+    rng: random.Random,
+    *,
+    lookalikes: float = 0.0,
+    same: Mapping[tuple[Source, int], int] | None = None,
+) -> list[TrainingProduct]:
+    """Return the products of one step, lookalikes beside each other.
+
+    Args:
+        train: The products that train.
+        size: How many products the step holds.
+        rng: Draws the products.
+        lookalikes: Share of the batch taken by other variants of a figure in it.
+        same: Listings of one product under several keys, such as a toy sold on
+            both marketplaces; two of them in one batch would be each other's
+            wrong answers, so a batch holds one at most.
+    """
+    same = same or {}
+    variants: dict[str, list[TrainingProduct]] = {}
+    for product in train:
+        if product.toy:
+            variants.setdefault(f"{product.source}|{product.toy}", []).append(product)
+    order = rng.sample(list(train), len(train))
+    chosen: list[TrainingProduct] = []
+    taken: set[object] = set()
+
+    def take(product: TrainingProduct) -> bool:
+        key = (product.source, product.key)
+        identity = same.get(key, key)
+        if key in taken or identity in taken or len(chosen) >= size:
+            return False
+        chosen.append(product)
+        taken.update({key, identity})
+        return True
+
+    paired = round(size * lookalikes / 2)
+    for product in order:
+        if paired <= 0 or len(chosen) >= size - 1:
+            break
+        siblings = [
+            s
+            for s in variants.get(f"{product.source}|{product.toy}", [])
+            if s.key != product.key
+        ]
+        if not siblings or (product.source, product.key) in taken:
+            continue
+        sibling = rng.choice(siblings)
+        identity = same.get((sibling.source, sibling.key))
+        if identity is not None and identity == same.get((product.source, product.key)):
+            continue
+        if take(product) and take(sibling):
+            paired -= 1
+    for product in order:
+        take(product)
+    return chosen
 
 
 def open_photo(path: Path) -> Image.Image:
@@ -293,7 +365,8 @@ def validate(
 
     A photo counts its whole view and its surest toy, and a product its gallery's
     best-matching view, as the search scores cards. The share is given over all
-    photos (`top1`) and per marketplace (`top1_ozon`, `top1_wildberries`).
+    photos (`top1`) and per marketplace (`top1_ozon`, `top1_wildberries`), with
+    the mean reciprocal rank of the right product (`mrr`).
     """
     tuner.eval()
     owners, blocks = [], []
@@ -305,6 +378,7 @@ def validate(
     owner = np.array(owners)
     position = {(toy.source, toy.key): index for index, toy in enumerate(gallery)}
     hits: dict[str, list[bool]] = {}
+    reciprocal: list[float] = []
     for toy in queries:
         for path in toy.buyer:
             similarity = (_embed_cached(tuner, cached[path][:2]) @ vectors.T).max(
@@ -312,10 +386,13 @@ def validate(
             )
             best = np.full(len(gallery), -np.inf)
             np.maximum.at(best, owner, similarity)
+            right = best[position[toy.source, toy.key]]
             found = bool(best.argmax() == position[toy.source, toy.key])
             hits.setdefault(toy.source, []).append(found)
+            reciprocal.append(1 / (1 + int((best > right).sum())))
     every = [found for source in hits.values() for found in source]
     scores = {"top1": float(np.mean(every)) if every else 0.0}
+    scores["mrr"] = float(np.mean(reciprocal)) if reciprocal else 0.0
     scores |= {f"top1_{name}": float(np.mean(found)) for name, found in hits.items()}
     return scores
 
@@ -330,6 +407,7 @@ def finetune(
     *,
     negatives: Sequence[Sequence[Path]] = (),
     crowded: Collection[Path] = frozenset(),
+    same: Mapping[tuple[Source, int], int] | None = None,
 ) -> TuneReport:
     """Train the tower's last blocks and save the epoch that validates best.
 
@@ -345,6 +423,7 @@ def finetune(
         negatives: The gallery photos of each toy no buyer photo shows.
         crowded: Buyer photos with other toys beside the bought one; they train on
             the whole view only, as their surest toy may be another.
+        same: Listings of one product under several keys, never in one batch.
     """
     rng = random.Random(options.seed)
     torch.manual_seed(options.seed)
@@ -407,7 +486,9 @@ def finetune(
         tuner.train()
         losses = []
         for _ in range(steps_per_epoch):
-            toys = rng.sample(train, min(options.batch, len(train)))
+            toys = batch_of(
+                train, options.batch, rng, lookalikes=options.lookalikes, same=same
+            )
             gallery = torch.stack([sample(t.gallery) for t in toys])
             hidden = torch.cat(
                 [buyer_views(toys).half(), gallery.to(tuner.device_name)]
@@ -428,7 +509,7 @@ def finetune(
             schedule.step()
             losses.append(loss.item())
         scores = validate(tuner, cached, held_out, products)
-        improved = scores["top1"] > report.best
+        improved = _standing(scores) > report.best
         loss = float(np.mean(losses))
         report.epochs.append({"epoch": epoch, "loss": loss, **scores})
         log.info("epoch trained", epoch=epoch, loss=round(loss, 3), **_rounded(scores))

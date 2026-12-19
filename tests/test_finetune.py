@@ -14,12 +14,13 @@ from asdama_test.finetune import (
     TuneOptions,
     TuneReport,
     augment,
+    batch_of,
     contrastive_loss,
     finetune,
     save_adapter,
     views,
 )
-from asdama_test.training_set import TrainingProduct
+from asdama_test.training_set import Source, TrainingProduct
 from asdama_test.vision import Embedder
 from tests.fakes import palette
 
@@ -118,7 +119,7 @@ def test_finetune_trains_validates_and_saves(tiny_model: Path, tmp_path: Path) -
 
     report = finetune(tuner, toys[:4], toys[4:], {}, options, out)
 
-    assert set(report.baseline) == {"top1", "top1_ozon", "top1_wildberries"}
+    assert set(report.baseline) == {"top1", "mrr", "top1_ozon", "top1_wildberries"}
     assert [row["epoch"] for row in report.epochs] == [1, 2]
     assert all(np.isfinite(row["loss"]) for row in report.epochs)
     assert 0 <= report.best_epoch <= 2
@@ -188,6 +189,47 @@ def test_augmented_run_trains(tiny_model: Path, tmp_path: Path) -> None:
     )
 
     assert np.isfinite(report.epochs[0]["loss"])
+
+
+def test_batches_put_variants_of_a_figure_side_by_side() -> None:
+    """Half the batch goes to pairs of variants of one figure."""
+    train = [
+        TrainingProduct(
+            key, (Path(f"b{key}"),), (Path(f"g{key}"),), "ozon", f"t{key // 2}"
+        )
+        for key in range(40)
+    ]
+
+    batch = batch_of(train, 8, random.Random(0), lookalikes=0.5)
+
+    assert len(batch) == len({p.key for p in batch}) == 8
+    toys = [p.toy for p in batch]
+    assert sum(toys.count(t) == 2 for t in set(toys)) >= 2
+
+
+def test_listings_of_one_product_never_share_a_batch() -> None:
+    """A toy sold on both marketplaces is not its own wrong answer."""
+    train = [
+        TrainingProduct(1, (Path("b1"),), (Path("g1"),), "wildberries", "w"),
+        TrainingProduct(2, (Path("b2"),), (Path("g2"),), "ozon", "o"),
+        TrainingProduct(3, (Path("b3"),), (Path("g3"),), "ozon", "p"),
+    ]
+    same: dict[tuple[Source, int], int] = {("wildberries", 1): 0, ("ozon", 2): 0}
+
+    for seed in range(20):
+        batch = batch_of(train, 3, random.Random(seed), same=same)
+        keys = {(p.source, p.key) for p in batch}
+        assert not {("wildberries", 1), ("ozon", 2)} <= keys
+
+
+def test_rank_score_breaks_ties_in_top1() -> None:
+    """Of two epochs with equal top-1, the one ranking the right product higher wins."""
+    report = TuneReport(baseline={"top1": 0.5, "mrr": 0.6})
+    report.epochs.append({"top1": 0.7, "mrr": 0.75})
+
+    assert report.best == (0.7, 0.75)
+    report.epochs.append({"top1": 0.7, "mrr": 0.8})
+    assert report.best == (0.7, 0.8)
 
 
 def test_wrong_answers_raise_the_loss() -> None:

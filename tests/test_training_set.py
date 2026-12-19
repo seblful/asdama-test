@@ -3,6 +3,7 @@
 import io
 import json
 import random
+from collections.abc import Hashable
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from asdama_test.labels import PhotoLabel
 from asdama_test.ozon import OzonLayout, OzonProduct
 from asdama_test.split import Query, Split
 from asdama_test.training_set import (
+    BANNER_LISTINGS,
     PER_CARD,
     Exclusions,
     Source,
@@ -21,6 +23,7 @@ from asdama_test.training_set import (
     TrainingProduct,
     TrainingSet,
     detector_parts,
+    distinctive,
     drop_reposts,
     hold_out_toys,
     make_training_set,
@@ -29,9 +32,14 @@ from asdama_test.training_set import (
     ozon_parts,
     ozon_toy_groups,
     products_by_part,
+    same_pictures,
+    same_products,
+    shared_pictures,
     title_stem,
     toy_groups,
     training_products,
+    twin_toys,
+    untrained_reference,
     wildberries_photos,
     without_training_toys,
 )
@@ -317,6 +325,129 @@ def test_wrong_answers_are_toys_no_buyer_photo_shows(tmp_path: Path) -> None:
     unshown = negative_galleries(layout, products, toy_of, {"ozon:1"})
 
     assert unshown == [(layout.product_photo(2, 1),)]
+
+
+def test_wrong_answers_skip_banners(tmp_path: Path) -> None:
+    """A toy's first picture that is a shop banner gives way to its next one."""
+    layout = OzonLayout(tmp_path)
+    for index in (1, 2):
+        save_photo(layout.product_photo(5, index), (0, 0, 200 * (index - 1)))
+    banner = layout.product_photo(5, 1)
+
+    unshown = negative_galleries(
+        layout, [product(5, "toy 5", images=2)], {5: "ozon:5"}, set(), {banner}
+    )
+
+    assert unshown == [(layout.product_photo(5, 2),)]
+
+
+def test_copies_of_a_picture_are_one_picture() -> None:
+    """Fingerprints a few bits apart are one picture; far ones are not."""
+    prints = {Path("a"): 0b1011, Path("b"): 0b1001, Path("c"): (1 << 64) - 1}
+
+    groups = sorted(sorted(map(str, g)) for g in same_pictures(prints))
+
+    assert groups == [["a", "b"], ["c"]]
+
+
+def test_a_shared_picture_links_listings_but_a_banner_does_not() -> None:
+    """Two listings with one picture are one toy; a picture of many links none."""
+    rng = random.Random(0)
+    banner, own = rng.getrandbits(64), rng.getrandbits(64)
+    galleries: dict[tuple[str, int], list[Path]] = {
+        ("wildberries", 1): [Path("w1/0"), Path("w1/1")],
+        ("ozon", 7): [Path("o7/0"), Path("o7/1")],
+    }
+    prints = {Path("w1/0"): own, Path("o7/0"): own ^ 1, Path("w1/1"): banner}
+    prints[Path("o7/1")] = banner
+    for key in range(BANNER_LISTINGS):
+        galleries["ozon", 100 + key] = [Path(f"b{key}")]
+        prints[Path(f"b{key}")] = banner
+    prints |= {Path(f"x{key}"): rng.getrandbits(64) for key in range(3)}
+
+    found = shared_pictures(galleries, prints)
+
+    assert found.links[("wildberries", 1)] == {("ozon", 7)}
+    assert ("ozon", 100) not in found.links
+    assert Path("w1/1") in found.banners
+    assert found.shared >= {Path("w1/0"), Path("o7/0"), Path("w1/1")}
+    assert twin_toys(found.links, {1: "wildberries:1"}, {7: "ozon:7"}) == {
+        "wildberries:1": "ozon:7"
+    }
+
+
+def test_distinctive_pictures_leave_out_shared_ones() -> None:
+    """A banner is no product's right answer, unless the product has nothing else."""
+    gallery = [Path("own"), Path("banner")]
+
+    assert distinctive(gallery, {Path("banner")}) == (Path("own"),)
+    assert distinctive([Path("banner")], {Path("banner")}) == (Path("banner"),)
+
+
+def test_a_twin_takes_its_ozon_toys_side(tmp_path: Path) -> None:
+    """A Wildberries toy sold on Ozon validates exactly when its Ozon twin does."""
+    ozon = [
+        TrainingProduct(key, (tmp_path / f"ozon/{key}.webp",), ()) for key in range(20)
+    ]
+    ozon_toy = {key: f"ozon:{key}" for key in range(20)}
+    held = ozon_held_out(set(ozon_toy.values()), 0.2, 0)
+    trains = next(t for t in ozon_toy.values() if t not in held)
+    validates = next(iter(held))
+    wildberries = [("w/a.webp", 1, "wildberries:a"), ("w/b.webp", 2, "wildberries:b")]
+    names = [f"ozon/{key}.webp" for key in range(20)] + ["w/a.webp", "w/b.webp"]
+    prints = {name: random.Random(name).getrandbits(64) for name in names}
+    excluded = wildberries_photos(
+        CARDS, [], {}, {}, evaluation(), {"q/0.webp": 0, "ref/0.webp": 1}, seed=0
+    )[1]
+
+    chosen = make_training_set(
+        ozon,
+        ozon_toy,
+        tmp_path,
+        wildberries,
+        excluded,
+        [],
+        prints,
+        holdout=0.2,
+        twins={"wildberries:a": validates, "wildberries:b": trains},
+    )
+
+    side = {p.toy: p.part for p in chosen.photos}
+    assert (side["wildberries:a"], side["wildberries:b"]) == ("val", "train")
+    assert chosen.twins["wildberries:a"] == validates
+
+
+def test_one_product_under_two_keys_is_one_group() -> None:
+    """Listings linked by a picture number their training products alike."""
+    links: dict[Hashable, set[Hashable]] = {
+        ("wildberries", 1): {("ozon", 70)},
+        ("ozon", 70): {("wildberries", 1)},
+        ("ozon", 80): {("ozon", 81)},
+    }
+    listing_of: dict[Hashable, tuple[Source, int]] = {
+        ("wildberries", 1): ("wildberries", 1),
+        ("ozon", 70): ("ozon", 7),
+        ("ozon", 80): ("ozon", 8),
+        ("ozon", 81): ("ozon", 8),
+    }
+
+    groups = same_products(links, listing_of)
+
+    assert groups[("wildberries", 1)] == groups[("ozon", 7)]
+    assert ("ozon", 8) not in groups
+
+
+def test_reference_leaves_out_the_training_toys() -> None:
+    """A stranger's photo is no stranger's when the embedder trained on its toy."""
+    reviews = [make_review("r1", 1), make_review("r5", 5)]
+    chosen = chosen_photos(("w/x.webp", "wildberries", 5, "train"))
+    photo = chosen.photos[0].model_copy(update={"toy": "wildberries:5"})
+    chosen = chosen.model_copy(update={"photos": (photo,)})
+    reference = ["rev/r1/0.webp", "rev/r5/0.webp"]
+
+    kept = untrained_reference(reference, reviews, CARDS, chosen)
+
+    assert kept == ["rev/r1/0.webp"]
 
 
 def chosen_photos(*rows: tuple[str, str, int, str]) -> TrainingSet:
