@@ -38,23 +38,45 @@ const PHOTO = makePhoto({
   truth: makeCard({ nm_id: 7, title: "стела Припять", in_base: false }),
 });
 
-test("before any search, a buyer's photo of each answer is one click away", async () => {
+test("a buyer's photo of each answer is one click away, before and after a search", async () => {
   const exact = makePhoto({
     id: "e1-0",
     truth: makeCard({ title: "демогоргон" }),
   });
+  const absent = {
+    ...PHOTO,
+    outcome: "rejected" as const,
+    sibling_in_base: true,
+  };
   stubApi({
-    "GET /api/testset": [exact],
+    "GET /api/testset": [exact, absent],
     "POST /api/testset/e1-0/search": makeChecked({ photo: exact }),
+    "POST /api/testset/r1-0/search": makeChecked({
+      photo: absent,
+      outcome: "rejected",
+      answer: makeAnswer({ verdict: "not_found", matches: [], boxes: [] }),
+    }),
   });
   renderWithRouter(<Page />);
 
   await userEvent.click(
     await screen.findByRole("button", { name: /^Находит товар/ }),
   );
-
   expect(await screen.findByText("Товар найден")).toBeDefined();
-  expect(screen.queryByText("Посмотрите на примерах")).toBeNull();
+
+  // The examples stay, the one shown marked, so the next needs one click.
+  const next = screen.getByRole("button", { name: /^Говорит, что товара нет/ });
+  expect(
+    screen
+      .getByRole("button", { name: /^Находит товар/ })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  await userEvent.click(next);
+
+  expect(
+    await screen.findByText("Товар не найден в тестовой базе"),
+  ).toBeDefined();
+  expect(next.getAttribute("aria-pressed")).toBe("true");
 });
 
 test("the other buyer photos are left to the accuracy page", async () => {

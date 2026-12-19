@@ -16,8 +16,8 @@ interface Upload {
 /**
  * Search for a toy by photo: one the user brings, or a buyer's photo from the
  * held-out reviews, whose answer is then checked against the card the buyer got.
- * Before either, a few of those photos stand ready as examples of each answer;
- * the rest are on the accuracy page, which links each one here.
+ * A few of those photos stand ready below as examples of each answer, before and
+ * after a search; the rest are on the accuracy page, which links each one here.
  *
  * The chosen review photo lives in the URL, so an answer can be linked to.
  */
@@ -102,9 +102,11 @@ export function PhotoSearch({
       {reviewing && check.data && !pending ? (
         <TruthCheck checked={check.data} />
       ) : null}
-      {!reviewing && !upload ? (
-        <ExamplePhotos photos={photos.data} onSelect={searchReview} />
-      ) : null}
+      <ExamplePhotos
+        photos={photos.data}
+        selectedId={photoId}
+        onSelect={searchReview}
+      />
     </div>
   );
 }

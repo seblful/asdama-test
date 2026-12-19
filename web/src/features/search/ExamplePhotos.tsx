@@ -5,14 +5,16 @@ import { pickExamples } from "./examples";
 const PLACEHOLDERS = ["a", "b", "c", "d", "e"];
 
 /**
- * Before any search: a buyer's photo for each kind of answer, searched on a click,
- * so every answer can be seen before bringing a photo of one's own.
+ * A buyer's photo for each kind of answer, searched on a click; they stay below
+ * the answer, the one shown marked, so the next can be opened straight away.
  */
 export function ExamplePhotos({
   photos,
+  selectedId,
   onSelect,
 }: {
   photos?: readonly ReviewPhoto[];
+  selectedId?: string;
   onSelect: (photo: ReviewPhoto) => void;
 }) {
   const examples = photos ? pickExamples(photos) : [];
@@ -46,7 +48,12 @@ export function ExamplePhotos({
                 <button
                   type="button"
                   onClick={() => onSelect(example.photo)}
-                  className="group flex w-full flex-col rounded-2xl bg-white p-2 pb-3 text-left ring-1 ring-zinc-200 transition hover:shadow-lg hover:shadow-zinc-200/70 hover:ring-zinc-300"
+                  aria-pressed={example.photo.id === selectedId}
+                  className={`group flex w-full flex-col rounded-2xl bg-white p-2 pb-3 text-left transition hover:shadow-lg hover:shadow-zinc-200/70 ${
+                    example.photo.id === selectedId
+                      ? "ring-2 ring-zinc-900"
+                      : "ring-1 ring-zinc-200 hover:ring-zinc-300"
+                  }`}
                 >
                   <span className="block aspect-square overflow-hidden rounded-xl bg-zinc-100">
                     <img

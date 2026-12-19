@@ -40,7 +40,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     title: "Находит покупку среди других",
-    text: "На фото несколько игрушек — ищет каждую",
+    text: "Рядом другие игрушки и вещи — находит купленную",
     fits: (photo) =>
       photo.scene === "several_toys" && photo.outcome === "exact",
   },
