@@ -11,7 +11,6 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BaseRouteImport } from './routes/base'
-import { Route as CheckRouteImport } from './routes/check'
 import { Route as HowRouteImport } from './routes/how'
 
 const IndexRoute = IndexRouteImport.update({
@@ -24,11 +23,6 @@ const BaseRoute = BaseRouteImport.update({
   path: '/base',
   getParentRoute: () => rootRouteImport,
 } as any)
-const CheckRoute = CheckRouteImport.update({
-  id: '/check',
-  path: '/check',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const HowRoute = HowRouteImport.update({
   id: '/how',
   path: '/how',
@@ -38,34 +32,30 @@ const HowRoute = HowRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/base': typeof BaseRoute
-  '/check': typeof CheckRoute
   '/how': typeof HowRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/base': typeof BaseRoute
-  '/check': typeof CheckRoute
   '/how': typeof HowRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/base': typeof BaseRoute
-  '/check': typeof CheckRoute
   '/how': typeof HowRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/base' | '/check' | '/how'
+  fullPaths: '/' | '/base' | '/how'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/base' | '/check' | '/how'
-  id: '__root__' | '/' | '/base' | '/check' | '/how'
+  to: '/' | '/base' | '/how'
+  id: '__root__' | '/' | '/base' | '/how'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BaseRoute: typeof BaseRoute
-  CheckRoute: typeof CheckRoute
   HowRoute: typeof HowRoute
 }
 
@@ -85,13 +75,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BaseRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/check': {
-      id: '/check'
-      path: '/check'
-      fullPath: '/check'
-      preLoaderRoute: typeof CheckRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/how': {
       id: '/how'
       path: '/how'
@@ -105,7 +88,6 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BaseRoute: BaseRoute,
-  CheckRoute: CheckRoute,
   HowRoute: HowRoute,
 }
 export const routeTree = rootRouteImport

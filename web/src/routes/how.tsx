@@ -11,12 +11,12 @@ function HowPage() {
       <PageHeader title="Как работает поиск">
         Четыре шага от фото покупателя до карточки товара. Цифры — из проверки
         на фото из отзывов Wildberries, которых программа не видела при
-        настройке; итог проверки —{" "}
+        настройке; ответ на каждое из них —{" "}
         <Link
-          to="/check"
+          to="/"
           className="font-medium text-zinc-900 underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-900"
         >
-          на странице «Точность»
+          на странице «Поиск»
         </Link>
         .
       </PageHeader>

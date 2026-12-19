@@ -55,19 +55,15 @@ test("picking an outcome shows only its photos, and a click searches one", async
   expect(onSelect).toHaveBeenCalledWith(PHOTOS[1]);
 });
 
-test("opens on the outcome asked for, the photo shown marked", () => {
+test("marks the photo shown", () => {
   renderWithQueries(
-    <AnswerGallery
-      photos={PHOTOS}
-      outcome="rejected"
-      selectedId="c-0"
-      onSelect={vi.fn()}
-    />,
+    <AnswerGallery photos={PHOTOS} selectedId="c-0" onSelect={vi.fn()} />,
   );
 
-  const thumbs = screen.getAllByRole("button", { name: / — / });
-  expect(thumbs.map((thumb) => thumb.getAttribute("aria-label"))).toEqual([
+  const pressed = screen
+    .getAllByRole("button", { name: / — / })
+    .filter((thumb) => thumb.getAttribute("aria-pressed") === "true");
+  expect(pressed.map((thumb) => thumb.getAttribute("aria-label"))).toEqual([
     "стела — Верно: нет в базе",
   ]);
-  expect(thumbs[0]?.getAttribute("aria-pressed")).toBe("true");
 });

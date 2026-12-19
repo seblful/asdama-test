@@ -35,7 +35,7 @@ export function renderWithRouter(ui: ReactNode, path = "/") {
       </>
     ),
   });
-  const pages = ["/", "/how", "/base", "/check"].map((page) =>
+  const pages = ["/", "/how", "/base"].map((page) =>
     createRoute({ getParentRoute: () => root, path: page }),
   );
   const router = createRouter({

@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { Outcome, ReviewPhoto } from "../../api/client";
+import type { ReviewPhoto } from "../../api/client";
 import { AnswerGallery } from "../testset/AnswerGallery";
 import { checkQuery, reviewPhotosQuery } from "../testset/queries";
 import { Comparison, type Subject } from "./Comparison";
@@ -24,12 +24,9 @@ interface Upload {
  */
 export function PhotoSearch({
   photoId,
-  answers,
   onPhotoChange,
 }: {
   photoId?: string;
-  /** The outcome the gallery of every answer opens on. */
-  answers?: Outcome;
   onPhotoChange: (photoId: string | undefined) => void;
 }) {
   const [upload, setUpload] = useState<Upload | null>(null);
@@ -114,7 +111,6 @@ export function PhotoSearch({
       {photos.data ? (
         <AnswerGallery
           photos={photos.data}
-          outcome={answers}
           selectedId={photoId}
           onSelect={searchReview}
         />

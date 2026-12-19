@@ -11,9 +11,7 @@ test("links the pages and marks the current one", async () => {
   expect(screen.getByRole("link", { name: "Поиск" }).getAttribute("href")).toBe(
     "/",
   );
-  expect(
-    screen.getByRole("link", { name: "Точность" }).getAttribute("href"),
-  ).toBe("/check");
+  expect(screen.queryByRole("link", { name: "Точность" })).toBeNull();
   expect(
     screen.getByRole("link", { name: "Как работает" }).getAttribute("href"),
   ).toBe("/how");

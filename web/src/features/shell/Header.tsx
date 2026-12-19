@@ -4,7 +4,6 @@ import { IconSearch } from "../../ui/icons";
 const PAGES = [
   { to: "/", label: "Поиск" },
   { to: "/how", label: "Как работает" },
-  { to: "/check", label: "Точность" },
   { to: "/base", label: "База товаров" },
 ] as const;
 

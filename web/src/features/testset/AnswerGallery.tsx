@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { Outcome, ReviewPhoto } from "../../api/client";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { StatusIcon } from "../../ui/StatusIcon";
@@ -15,25 +15,15 @@ const FIRST_PHOTOS = 32;
  */
 export function AnswerGallery({
   photos,
-  outcome: initial = "all",
   selectedId,
   onSelect,
 }: {
   photos: readonly ReviewPhoto[];
-  outcome?: Outcome | "all";
   selectedId?: string;
   onSelect: (photo: ReviewPhoto) => void;
 }) {
-  const [outcome, setOutcome] = useState(initial);
+  const [outcome, setOutcome] = useState<Outcome | "all">("all");
   const [expanded, setExpanded] = useState(false);
-  const section = useRef<HTMLElement>(null);
-
-  // Arriving with an outcome picked elsewhere: those photos are what was asked for.
-  useEffect(() => {
-    if (initial !== "all") {
-      section.current?.scrollIntoView({ block: "start" });
-    }
-  }, [initial]);
 
   const counts = (key: Outcome) =>
     photos.filter((photo) => photo.outcome === key).length;
@@ -48,11 +38,7 @@ export function AnswerGallery({
   }
 
   return (
-    <section
-      ref={section}
-      aria-labelledby="gallery"
-      className="scroll-mt-24 space-y-5"
-    >
+    <section aria-labelledby="gallery" className="space-y-5">
       <div className="space-y-1">
         <h2 id="gallery" className="text-lg font-semibold">
           Каждый ответ
