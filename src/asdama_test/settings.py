@@ -73,7 +73,7 @@ class MatchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     accept: float = Field(
-        default=0.2022,
+        default=0.1959,
         ge=-4,
         le=4,
         description="Lowest best-card score (CSLS-corrected) counted as found",
@@ -115,7 +115,7 @@ class CheckSettings(BaseModel):
         description="Seconds to wait for Gemini before answering from the search alone",
     )
     accept: float = Field(
-        default=0.8864,
+        default=0.8903,
         ge=0,
         le=1,
         description="Lowest chance that the best checked card is the photo's product",
