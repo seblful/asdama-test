@@ -419,7 +419,7 @@ def test_finetune_trains_on_the_training_set(
     chosen = TrainingSet.load(training_data.splits / "training.json")
     products = {(p.part, p.source, p.product) for p in chosen.photos}
     expected = Counter(f"{part}_{source}" for part, source, _ in products)
-    assert meta["products"] == dict(expected) | {"negatives": 0}
+    assert meta["products"] == dict(expected) | {"negatives": 0, "crowded_boxed": 0}
 
 
 def test_finetune_needs_the_training_set(training_data: DataLayout) -> None:
