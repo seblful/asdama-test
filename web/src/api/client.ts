@@ -4,6 +4,7 @@
  * asdama-test
  * OpenAPI spec version: 0.1.0
  */
+import { reach } from '../lib/reach';
 export interface BodySearchPhoto {
   photo: Blob | File;
 }
@@ -306,23 +307,16 @@ export const getReadHealthUrl = () => {
  * Return the service's health.
  * @summary Read Health
  */
-export const readHealth = async ( options?: RequestInit): Promise<readHealthResponse> => {
+export const readHealth = async ( options?: Parameters<typeof reach>[1]): Promise<readHealthResponse> => {
 
-  const res = await fetch(getReadHealthUrl(),
+  return reach<readHealthResponse>(getReadHealthUrl(),
   {
     ...options,
     method: 'GET'
 
 
   }
-)
-
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: readHealthResponse['data'] = body ? JSON.parse(body) : {}
-  return { data, status: res.status, headers: res.headers } as readHealthResponse
-}
+);}
 
 
 
@@ -350,23 +344,16 @@ export const getListCardsUrl = () => {
  * Return the cards of the test base.
  * @summary List Cards
  */
-export const listCards = async ( options?: RequestInit): Promise<listCardsResponse> => {
+export const listCards = async ( options?: Parameters<typeof reach>[1]): Promise<listCardsResponse> => {
 
-  const res = await fetch(getListCardsUrl(),
+  return reach<listCardsResponse>(getListCardsUrl(),
   {
     ...options,
     method: 'GET'
 
 
   }
-)
-
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: listCardsResponse['data'] = body ? JSON.parse(body) : {}
-  return { data, status: res.status, headers: res.headers } as listCardsResponse
-}
+);}
 
 
 
@@ -406,28 +393,27 @@ export const getReadCardPhotoUrl = (nmId: number,) => {
  * Return a card's first photo, for any collected card.
  * @summary Read Card Photo
  */
-export const readCardPhoto = async (nmId: number, options?: RequestInit): Promise<readCardPhotoResponse> => {
+export const readCardPhoto = async (nmId: number, options?: Parameters<typeof reach>[1]): Promise<readCardPhotoResponse> => {
 
-  const res = await fetch(getReadCardPhotoUrl(nmId),
+  return reach<readCardPhotoResponse>(getReadCardPhotoUrl(nmId),
   {
     ...options,
     method: 'GET'
 
 
   }
-)
-
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.blob();
-  const data: readCardPhotoResponse['data'] = body as readCardPhotoResponse['data']
-  return { data, status: res.status, headers: res.headers } as readCardPhotoResponse
-}
+);}
 
 
 
 export type searchPhotoResponse200 = {
   data: SearchAnswer
   status: 200
+}
+
+export type searchPhotoResponse413 = {
+  data: Problem
+  status: 413
 }
 
 export type searchPhotoResponse415 = {
@@ -443,7 +429,7 @@ export type searchPhotoResponse422 = {
 export type searchPhotoResponseSuccess = (searchPhotoResponse200) & {
   headers: Headers;
 };
-export type searchPhotoResponseError = (searchPhotoResponse415 | searchPhotoResponse422) & {
+export type searchPhotoResponseError = (searchPhotoResponse413 | searchPhotoResponse415 | searchPhotoResponse422) & {
   headers: Headers;
 };
 
@@ -461,25 +447,18 @@ export const getSearchPhotoUrl = () => {
  * Find the toy in an uploaded photo among the cards of the test base.
  * @summary Search Photo
  */
-export const searchPhoto = async (bodySearchPhoto: BodySearchPhoto, options?: RequestInit): Promise<searchPhotoResponse> => {
+export const searchPhoto = async (bodySearchPhoto: BodySearchPhoto, options?: Parameters<typeof reach>[1]): Promise<searchPhotoResponse> => {
     const formData = new FormData();
 formData.append(`photo`, bodySearchPhoto.photo);
 
-  const res = await fetch(getSearchPhotoUrl(),
+  return reach<searchPhotoResponse>(getSearchPhotoUrl(),
   {
     ...options,
     method: 'POST'
     ,
     body: formData
   }
-)
-
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: searchPhotoResponse['data'] = body ? JSON.parse(body) : {}
-  return { data, status: res.status, headers: res.headers } as searchPhotoResponse
-}
+);}
 
 
 
@@ -507,23 +486,16 @@ export const getListReviewPhotosUrl = () => {
  * Return the held-out review photos, each with the card the buyer received.
  * @summary List Review Photos
  */
-export const listReviewPhotos = async ( options?: RequestInit): Promise<listReviewPhotosResponse> => {
+export const listReviewPhotos = async ( options?: Parameters<typeof reach>[1]): Promise<listReviewPhotosResponse> => {
 
-  const res = await fetch(getListReviewPhotosUrl(),
+  return reach<listReviewPhotosResponse>(getListReviewPhotosUrl(),
   {
     ...options,
     method: 'GET'
 
 
   }
-)
-
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: listReviewPhotosResponse['data'] = body ? JSON.parse(body) : {}
-  return { data, status: res.status, headers: res.headers } as listReviewPhotosResponse
-}
+);}
 
 
 
@@ -558,23 +530,16 @@ export const getReadSummaryUrl = () => {
  * Return how the search did on the held-out photos.
  * @summary Read Summary
  */
-export const readSummary = async ( options?: RequestInit): Promise<readSummaryResponse> => {
+export const readSummary = async ( options?: Parameters<typeof reach>[1]): Promise<readSummaryResponse> => {
 
-  const res = await fetch(getReadSummaryUrl(),
+  return reach<readSummaryResponse>(getReadSummaryUrl(),
   {
     ...options,
     method: 'GET'
 
 
   }
-)
-
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: readSummaryResponse['data'] = body ? JSON.parse(body) : {}
-  return { data, status: res.status, headers: res.headers } as readSummaryResponse
-}
+);}
 
 
 
@@ -614,22 +579,16 @@ export const getReadReviewPhotoUrl = (photoId: string,) => {
  * Return a held-out review photo.
  * @summary Read Review Photo
  */
-export const readReviewPhoto = async (photoId: string, options?: RequestInit): Promise<readReviewPhotoResponse> => {
+export const readReviewPhoto = async (photoId: string, options?: Parameters<typeof reach>[1]): Promise<readReviewPhotoResponse> => {
 
-  const res = await fetch(getReadReviewPhotoUrl(photoId),
+  return reach<readReviewPhotoResponse>(getReadReviewPhotoUrl(photoId),
   {
     ...options,
     method: 'GET'
 
 
   }
-)
-
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.blob();
-  const data: readReviewPhotoResponse['data'] = body as readReviewPhotoResponse['data']
-  return { data, status: res.status, headers: res.headers } as readReviewPhotoResponse
-}
+);}
 
 
 
@@ -669,20 +628,13 @@ export const getSearchReviewPhotoUrl = (photoId: string,) => {
  * Search for the toy in a held-out photo and judge the answer.
  * @summary Search Review Photo
  */
-export const searchReviewPhoto = async (photoId: string, options?: RequestInit): Promise<searchReviewPhotoResponse> => {
+export const searchReviewPhoto = async (photoId: string, options?: Parameters<typeof reach>[1]): Promise<searchReviewPhotoResponse> => {
 
-  const res = await fetch(getSearchReviewPhotoUrl(photoId),
+  return reach<searchReviewPhotoResponse>(getSearchReviewPhotoUrl(photoId),
   {
     ...options,
     method: 'POST'
 
 
   }
-)
-
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: searchReviewPhotoResponse['data'] = body ? JSON.parse(body) : {}
-  return { data, status: res.status, headers: res.headers } as searchReviewPhotoResponse
-}
+);}

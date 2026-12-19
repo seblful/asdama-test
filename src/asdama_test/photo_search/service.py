@@ -1,14 +1,15 @@
 """Search the test base for the toy in a photo, free of FastAPI."""
 
+import io
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import BinaryIO
+from typing import BinaryIO, Final
 
 from PIL import Image
 
 from asdama_test.catalog.service import Catalog
-from asdama_test.images import Box, load_image
+from asdama_test.images import Box, ImageTooLargeError, load_image
 from asdama_test.logging import get_logger
 from asdama_test.matcher import Candidate, Thresholds
 from asdama_test.photo_search.schemas import (
@@ -22,9 +23,19 @@ from asdama_test.search import PhotoVerdict, Searcher, Shortlisted
 
 log = get_logger(__name__)
 
+# Far above any phone photo, far below what would exhaust the server's memory: a
+# small PNG of one colour can decode to hundreds of megabytes.
+MAX_UPLOAD_BYTES: Final = 20 * 2**20
+# Phones shoot up to 50 megapixels; decoded as RGB that is 150 MB.
+MAX_UPLOAD_PIXELS: Final = 50_000_000
+
 
 class UnreadablePhotoError(ValueError):
     """The upload is not an image that can be opened."""
+
+
+class PhotoTooLargeError(ValueError):
+    """The upload has more bytes or pixels than a search accepts."""
 
 
 @dataclass(frozen=True)
@@ -42,17 +53,17 @@ class PhotoFinder:
     thresholds: Thresholds
     catalog: Catalog
     # FastAPI runs each request in a thread of its pool, and torch models are not
-    # promised to be safe to call from several threads at once.
+    # promised to be safe to call from several threads at once. Only the models are
+    # held to one at a time: a search waiting on Gemini lets the next one run.
     _lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False, compare=False
     )
 
     def find(self, photo: Image.Image) -> SearchAnswer:
         """Search the test base for the toys in a photo."""
-        with self._lock:
-            start = time.perf_counter()
-            result = self.searcher.search(photo, self.thresholds)
-            elapsed_ms = round(1000 * (time.perf_counter() - start))
+        start = time.perf_counter()
+        result = self.searcher.search(photo, self.thresholds, gpu=self._lock)
+        elapsed_ms = round(1000 * (time.perf_counter() - start))
         verdict = result.verdict
         ranking = result.main.ranking
         nearest = ranking[0] if verdict is PhotoVerdict.NOT_FOUND and ranking else None
@@ -110,9 +121,16 @@ class PhotoFinder:
 
         Raises:
             UnreadablePhotoError: The file is not an image Pillow can open.
+            PhotoTooLargeError: The file or the image in it is too large to search.
         """
+        size = upload.seek(0, io.SEEK_END)
+        upload.seek(0)
+        if size > MAX_UPLOAD_BYTES:
+            raise PhotoTooLargeError(f"{size} bytes, over {MAX_UPLOAD_BYTES}")
         try:
-            photo = load_image(upload)
+            photo = load_image(upload, max_pixels=MAX_UPLOAD_PIXELS)
+        except ImageTooLargeError as error:
+            raise PhotoTooLargeError(str(error)) from error
         # Pillow's UnidentifiedImageError and truncated files are OSErrors.
         except (OSError, Image.DecompressionBombError) as error:
             raise UnreadablePhotoError(str(error)) from error

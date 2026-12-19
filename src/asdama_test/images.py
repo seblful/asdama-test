@@ -17,6 +17,10 @@ INSIDE: Final = 0.8
 _SAME_PHOTO_BITS: Final = 6
 
 
+class ImageTooLargeError(ValueError):
+    """The image has more pixels than the caller accepts."""
+
+
 def area(box: Box) -> int:
     """Return the area of a box in pixels."""
     x0, y0, x1, y1 = box
@@ -77,10 +81,32 @@ def _holds_separate_boxes(box: Box, others: Sequence[Box]) -> bool:
     )
 
 
-def load_image(source: Path | BinaryIO) -> Image.Image:
-    """Open a photo, from a path or an open binary file, upright and as RGB."""
+def load_image(
+    source: Path | BinaryIO, *, max_pixels: int | None = None
+) -> Image.Image:
+    """Open a photo, from a path or an open binary file, upright and as RGB.
+
+    Transparent parts turn white, as a browser shows them on a white page, not the
+    black that dropping the alpha channel leaves.
+
+    Args:
+        source: The photo's path, or the file holding it.
+        max_pixels: Refuse an image larger than this, before decoding it.
+
+    Raises:
+        ImageTooLargeError: The image has more than `max_pixels` pixels.
+    """
     with Image.open(source) as image:
-        return ImageOps.exif_transpose(image).convert("RGB")
+        # Opening reads only the header, so the size is known before any decoding.
+        width, height = image.size
+        if max_pixels is not None and width * height > max_pixels:
+            message = f"{width}x{height} pixels, over {max_pixels}"
+            raise ImageTooLargeError(message)
+        upright = ImageOps.exif_transpose(image)
+        if not upright.has_transparency_data:
+            return upright.convert("RGB")
+        white = Image.new("RGBA", upright.size, (255, 255, 255, 255))
+        return Image.alpha_composite(white, upright.convert("RGBA")).convert("RGB")
 
 
 def pad_to_square(image: Image.Image) -> Image.Image:

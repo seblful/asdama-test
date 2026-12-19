@@ -1,6 +1,7 @@
 """Tests for building and starting the application."""
 
 import json
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -44,6 +45,37 @@ def test_starting_app_loads_what_the_settings_name(
         cards = client.get("/api/cards").json()
 
     assert len(cards) == 6
+
+
+def test_built_web_app_is_served_beside_the_api(tmp_path: Path) -> None:
+    """Without the Vite dev server, the API serves the built app's files and page."""
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<div id=root></div>", encoding="utf-8")
+    (dist / "assets" / "app.js").write_text("console.log(1)", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("not served", encoding="utf-8")
+
+    # Not entered, so the app starts without loading data or models.
+    client = TestClient(create_app(web_dist=dist))
+    page = client.get("/")
+    asset = client.get("/assets/app.js")
+    # A page of the app's own router, opened from a link or reloaded.
+    routed = client.get("/search/abc-0")
+    outside = client.get("/assets/..%2F..%2Fsecret.txt")
+    health = client.get("/api/health")
+    unknown = client.get("/api/nothing-here")
+
+    assert page.text == routed.text == outside.text == "<div id=root></div>"
+    assert asset.text == "console.log(1)"
+    assert health.json()["status"] == "ok"
+    assert unknown.status_code == 404
+
+
+def test_without_a_build_only_the_api_is_served(tmp_path: Path) -> None:
+    """With no built app, other paths are not found rather than failing."""
+    client = TestClient(create_app(web_dist=tmp_path / "missing"))
+
+    assert client.get("/").status_code == 404
 
 
 def test_serving_app_configures_logging_from_the_environment(

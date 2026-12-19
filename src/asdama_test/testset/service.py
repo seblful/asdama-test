@@ -5,13 +5,16 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Self
+from typing import Any, Final, Self
+
+from pydantic import ValidationError
 
 from asdama_test.catalog.service import Catalog
 from asdama_test.dataset import DataLayout
 from asdama_test.evaluate import Outcome, judge
 from asdama_test.images import load_image
 from asdama_test.labels import PhotoLabel
+from asdama_test.logging import get_logger
 from asdama_test.matcher import Candidate, Decision, Verdict
 from asdama_test.photo_search.schemas import Match, SearchAnswer
 from asdama_test.photo_search.service import PhotoFinder
@@ -24,6 +27,8 @@ from asdama_test.testset.schemas import (
     ReviewPhoto,
     Scene,
 )
+
+log = get_logger(__name__)
 
 # The evaluation's reports on held-out photos, at the thresholds it calibrated.
 _REPORT: Final = "test (tuned)"
@@ -153,15 +158,29 @@ def _read_outcomes(path: Path) -> dict[str, Outcome]:
 
 
 def _read_summary(path: Path) -> EvaluationSummary | None:
-    """Read the evaluation's totals on held-out photos, if it ran."""
+    """Read the evaluation's totals on held-out photos, if it ran.
+
+    A summary written by an older evaluation lacks the newer totals, which read as
+    None; one that cannot be read at all is left out with a warning, so the app
+    still starts and serves everything else.
+    """
     if not path.exists():
         return None
-    reports = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return _summary(json.loads(path.read_text(encoding="utf-8")))
+    # ValidationError and JSONDecodeError are ValueErrors.
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        log.warning("evaluation summary unreadable", path=str(path), error=repr(error))
+        return None
+
+
+def _summary(reports: Mapping[str, Any]) -> EvaluationSummary:
+    """Return the totals of the evaluation's reports, None for what they lack."""
     report = reports[_REPORT]
     outcomes = report["outcomes"]
-    edges = reports.get(_EDGES) if reports.get("labelled") else None
     checked = report["thresholds"].get("checked") or {}
-    search_only = reports.get(_SEARCH_ONLY)
+    search_only = reports.get(_SEARCH_ONLY) or {}
+    search_outcomes = search_only.get("outcomes") or {}
     return EvaluationSummary(
         photos_in_base=report["in_base"],
         photos_not_in_base=report["not_in_base"],
@@ -174,10 +193,20 @@ def _read_summary(path: Path) -> EvaluationSummary | None:
         checker=reports.get("checker"),
         check_accept=checked.get("accept"),
         check_margin=checked.get("margin"),
-        search_score=search_only["score"] if search_only else None,
-        search_exact=search_only["outcomes"]["exact"] if search_only else None,
-        search_false_match=(
-            search_only["outcomes"]["false_match"] if search_only else None
-        ),
-        edges=EdgeSummary.model_validate(edges) if edges else None,
+        search_score=search_only.get("score"),
+        search_exact=search_outcomes.get("exact"),
+        search_false_match=search_outcomes.get("false_match"),
+        edges=_edges(reports),
     )
+
+
+def _edges(reports: Mapping[str, Any]) -> EdgeSummary | None:
+    """Return the edge-case totals; None without labels or in an older shape."""
+    edges = reports.get(_EDGES) if reports.get("labelled") else None
+    if not edges:
+        return None
+    try:
+        return EdgeSummary.model_validate(edges)
+    except ValidationError as error:
+        log.warning("edge cases unreadable", error=repr(error))
+        return None

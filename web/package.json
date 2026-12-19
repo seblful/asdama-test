@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "routes": "tsr generate",
-    "generate": "uv run asdama-test openapi --output src/api/openapi.json && orval --input src/api/openapi.json --output src/api/client.ts --client fetch",
+    "generate": "uv run asdama-test openapi --output src/api/openapi.json && orval --config orval.config.ts",
     "check": "biome check --write .",
     "typecheck": "tsr generate && tsc",
     "test": "vitest run"
@@ -17,7 +17,8 @@
     "@tanstack/react-query": "^5.104.1",
     "@tanstack/react-router": "^1.170.42",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.15",

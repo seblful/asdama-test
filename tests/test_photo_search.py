@@ -1,19 +1,53 @@
 """Tests for searching the test base for an uploaded photo."""
 
+import threading
+from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
 
 import httpx2
 import numpy as np
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from asdama_test import context
 from asdama_test.clarity import ClarityProbe
 from asdama_test.dataset import DataLayout
+from asdama_test.images import Box
+from asdama_test.photo_search import service
+from asdama_test.photo_search.service import PhotoFinder
 from asdama_test.split import Split
 from tests.fakes import ChoosyChecker, palette
 from tests.served import serve
+
+
+class StallingChecker:
+    """Hold the first check until released, as Gemini does through a rate limit."""
+
+    fingerprint = "fake/stalling"
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self._first = threading.Lock()
+
+    def check(
+        self, photo: Image.Image, nm_ids: Sequence[int], boxes: Sequence[Box] = ()
+    ) -> tuple[float, ...]:
+        """Wait to be released on the first call; answer the others at once."""
+        if self._first.acquire(blocking=False):
+            self.entered.set()
+            self.release.wait(10)
+        return tuple(0.05 for _ in nm_ids)
+
+
+def finder_of(client: TestClient) -> PhotoFinder:
+    """Return the search the started app serves."""
+    app = client.app
+    assert isinstance(app, FastAPI)
+    return app.state.finder
 
 
 def upload(
@@ -209,3 +243,76 @@ def test_a_failed_check_falls_back_to_the_search(evaluated: DataLayout) -> None:
     assert answer["verdict"] == "found"
     assert answer["matches"][0]["card"]["nm_id"] == nm_id
     assert answer["matches"][0]["checked"] is False
+
+
+def test_a_search_waiting_on_the_check_lets_the_next_one_run(
+    evaluated: DataLayout,
+) -> None:
+    """Only the models are taken one search at a time, not the wait on Gemini."""
+    _, color = base_card(evaluated)
+    checker = StallingChecker()
+    photo = Image.new("RGB", (40, 20), color)
+
+    with serve(evaluated.root, checker=checker) as client:
+        finder = finder_of(client)
+        first = threading.Thread(target=finder.find, args=(photo,))
+        first.start()
+        try:
+            assert checker.entered.wait(5), "the first search never reached the check"
+            second = threading.Thread(target=finder.find, args=(photo,))
+            second.start()
+            second.join(timeout=5)
+            assert not second.is_alive(), "the second search waited on the first"
+        finally:
+            checker.release.set()
+            first.join()
+
+
+def test_saved_check_answers_are_replayed(
+    evaluated: DataLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A photo checked before gets its saved answer even when Gemini is down."""
+    nm_id, color = base_card(evaluated)
+    sure = ChoosyChecker({nm_id: 0.99})
+    monkeypatch.setattr(context, "checker_from_settings", lambda *_a, **_k: sure)
+    with serve(evaluated.root) as client:
+        upload(client, color)
+    down = ChoosyChecker({}, fails=True)
+    monkeypatch.setattr(context, "checker_from_settings", lambda *_a, **_k: down)
+
+    with serve(evaluated.root) as client:
+        answer = upload(client, color).json()
+
+    assert evaluated.gemini_checks.exists()
+    assert down.asked == []
+    assert answer["verdict"] == "found"
+    assert answer["matches"][0]["card"]["nm_id"] == nm_id
+    assert (answer["matches"][0]["checked"], answer["matches"][0]["score"]) == (
+        True,
+        0.99,
+    )
+
+
+def test_a_file_over_the_byte_limit_is_refused(
+    evaluated: DataLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Too large an upload answers 413 before it is opened."""
+    monkeypatch.setattr(service, "MAX_UPLOAD_BYTES", 10)
+
+    with serve(evaluated.root) as client:
+        response = upload(client, (0, 0, 0))
+
+    assert response.status_code == 413
+    assert response.json() == {"detail": "the photo is too large to search"}
+
+
+def test_an_image_over_the_pixel_limit_is_refused(
+    evaluated: DataLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A small file can hold a huge image: its pixels are counted too."""
+    monkeypatch.setattr(service, "MAX_UPLOAD_PIXELS", 100)
+
+    with serve(evaluated.root) as client:
+        response = upload(client, (0, 0, 0))
+
+    assert response.status_code == 413

@@ -52,7 +52,7 @@ repos:
         name: api client is current
         entry: bun run --cwd web generate
         language: system
-        files: ^(src/|web/src/api/)
+        files: ^(src/|web/src/api/|web/orval\.config\.ts$)
         pass_filenames: false
       - id: biome
         name: biome check

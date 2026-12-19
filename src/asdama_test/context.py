@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from asdama_test.catalog.service import Catalog
-from asdama_test.check import checker_from_settings
+from asdama_test.check import CachedChecker, checker_from_settings
 from asdama_test.clarity import load_probe
 from asdama_test.dataset import Card, DataLayout, read_jsonl
 from asdama_test.evaluate import blank_queries, fair
@@ -47,7 +47,10 @@ def load_context(settings: Settings, encoder: PhotoEncoder) -> AppContext:
     catalog = Catalog(layout, cards, split.base)
     probe = load_probe(settings.model.clarity, encoder.embedder.model_name)
     base_cards = [cards[nm_id] for nm_id in split.base]
-    checker = checker_from_settings(settings.check, layout, base_cards)
+    gemini = checker_from_settings(settings.check, layout, base_cards)
+    # The answers the evaluation saved: a photo it checked gets the same answer here,
+    # even when Gemini is rate-limited or down.
+    checker = None if gemini is None else CachedChecker(gemini, layout.gemini_checks)
     checked = Thresholds(settings.check.accept, settings.check.margin)
     finder = PhotoFinder(
         Searcher(encoder, CatalogIndex.load(layout.index_dir), probe, checker),

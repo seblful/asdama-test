@@ -2,8 +2,11 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Final
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 
 from asdama_test import PROJECT_NAME, __version__
@@ -16,6 +19,9 @@ from asdama_test.settings import Settings
 from asdama_test.testset.router import router as testset_router
 
 log = get_logger(__name__)
+
+# What `bun run --cwd web build` writes, in the repository the API runs from.
+WEB_DIST: Final = Path(__file__).resolve().parents[2] / "web" / "dist"
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -40,7 +46,9 @@ def load_from_settings() -> AppContext:
     return context
 
 
-def create_app(context: AppContext | None = None) -> FastAPI:
+def create_app(
+    context: AppContext | None = None, web_dist: Path | None = WEB_DIST
+) -> FastAPI:
     """Build the application, with every route under `/api`.
 
     A factory rather than a module-level app, so each test and each CLI command gets
@@ -49,6 +57,8 @@ def create_app(context: AppContext | None = None) -> FastAPI:
     Args:
         context: What the routes serve. Without one it is loaded from the settings
             when the app starts, so building the app for its schema loads no model.
+        web_dist: The built web app, served on every path outside `/api` when the
+            folder exists; None serves the API alone.
     """
 
     @asynccontextmanager
@@ -76,7 +86,28 @@ def create_app(context: AppContext | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.include_router(api)
+    if web_dist is not None and web_dist.is_dir():
+        _serve_web(app, web_dist)
     return app
+
+
+def _serve_web(app: FastAPI, dist: Path) -> None:
+    """Serve the built web app's files, and its page for any path it routes itself.
+
+    Added after the API's routes, so it only answers what none of them matched.
+    """
+    root = dist.resolve()
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def web(path: str) -> FileResponse:
+        # An unknown API path is an error to its caller, not a page of the app.
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(404, "Not Found")
+        asset = (root / path).resolve()
+        if asset.is_file() and asset.is_relative_to(root):
+            return FileResponse(asset)
+        # The router of the app reads the address, so every page is its index.html.
+        return FileResponse(root / "index.html")
 
 
 def create_serving_app() -> FastAPI:

@@ -131,6 +131,16 @@
               }
             }
           },
+          "413": {
+            "description": "The file or its image is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "415": {
             "description": "The file is not an image",
             "content": {

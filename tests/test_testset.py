@@ -97,6 +97,43 @@ def test_summary_sets_the_check_against_the_search_alone(
     assert (summary["search_exact"], summary["search_false_match"]) == (7, 5)
 
 
+def test_older_summary_reads_its_missing_totals_as_none(
+    evaluated: DataLayout,
+) -> None:
+    """An evaluation saved before the check and the edge cases still has totals."""
+    path = evaluated.results / "evaluation.json"
+    reports = json.loads(path.read_text(encoding="utf-8"))
+    reports.pop("checker", None)
+    reports["test (tuned)"]["thresholds"].pop("checked", None)
+    # Edge cases from before the unclear verdict, and a search-only report without
+    # its outcomes.
+    reports["labelled"] = True
+    reports["edge cases (tuned)"] = {"single": 3, "extra_items": 0.0}
+    reports["test (search only)"] = {"score": 0.5}
+    path.write_text(json.dumps(reports), encoding="utf-8")
+
+    with serve(evaluated.root) as client:
+        summary = client.get("/api/testset/summary").json()
+
+    assert summary["exact"] == reports["test (tuned)"]["outcomes"]["exact"]
+    assert summary["search_score"] == 0.5
+    assert (summary["search_exact"], summary["edges"]) == (None, None)
+    assert (summary["checker"], summary["check_accept"]) == (None, None)
+
+
+def test_unreadable_summary_is_left_out_not_fatal(evaluated: DataLayout) -> None:
+    """A summary in a shape the app cannot read is missing; the app still starts."""
+    path = evaluated.results / "evaluation.json"
+    path.write_text(json.dumps({"test": {"score": 0.9}}), encoding="utf-8")
+
+    with serve(evaluated.root) as client:
+        summary = client.get("/api/testset/summary")
+        photos = client.get("/api/testset")
+
+    assert summary.status_code == 404
+    assert photos.status_code == 200
+
+
 def test_without_an_evaluation_there_is_no_summary(evaluated: DataLayout) -> None:
     """Before `evaluate` runs, photos have no outcome and the totals are missing."""
     for name in ("evaluation.json", "evaluation.csv"):

@@ -187,6 +187,11 @@ class DataLayout:
         """Return the folder of files that are slow to remake but safe to delete."""
         return self.root / "cache"
 
+    @property
+    def gemini_checks(self) -> Path:
+        """Return the Gemini answers that evaluate saves and the app replays."""
+        return self.cache / "gemini-checks.jsonl"
+
     def card_json(self, nm_id: int) -> Path:
         """Return the cached `card.json` of a card."""
         return self.downloads / "cards" / f"{nm_id}.json"

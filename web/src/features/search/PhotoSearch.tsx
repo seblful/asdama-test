@@ -5,7 +5,7 @@ import { checkQuery, reviewPhotosQuery } from "../testset/queries";
 import { ReviewPhotoPicker } from "../testset/ReviewPhotoPicker";
 import { Comparison, type Subject } from "./Comparison";
 import { ExamplePhotos } from "./ExamplePhotos";
-import { searchUpload } from "./queries";
+import { uploadSearchMutation } from "./queries";
 import { TruthCheck } from "./TruthCheck";
 import { usePastedImage } from "./usePastedImage";
 
@@ -29,7 +29,7 @@ export function PhotoSearch({
   onPhotoChange: (photoId: string | undefined) => void;
 }) {
   const [upload, setUpload] = useState<Upload | null>(null);
-  const uploadSearch = useMutation({ mutationFn: searchUpload });
+  const uploadSearch = useMutation(uploadSearchMutation);
   const photos = useQuery(reviewPhotosQuery);
   const check = useQuery({
     ...checkQuery(photoId ?? ""),
