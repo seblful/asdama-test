@@ -1,6 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PipelineOverview } from "../features/pipeline/PipelineOverview";
-import { Walkthrough } from "../features/pipeline/Walkthrough";
 import { PageHeader } from "../ui/PageHeader";
 
 export const Route = createFileRoute("/how")({ component: HowPage });
@@ -22,7 +21,6 @@ function HowPage() {
         .
       </PageHeader>
       <PipelineOverview />
-      <Walkthrough />
     </>
   );
 }
