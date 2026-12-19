@@ -69,6 +69,8 @@ export interface ReviewPhoto {
   sibling_in_base: boolean;
   /** What the photo shows, as two labelers saw it; None if unlabelled */
   scene: ReviewPhotoScene;
+  /** The labelers saw the toy in its packaging */
+  packaged?: boolean;
   /** How the evaluation judged its answer; None before it ran */
   outcome: Outcome | null;
 }

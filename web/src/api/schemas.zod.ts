@@ -153,6 +153,8 @@ export const SearchPhotoResponse = zod.object({
  * Return the held-out review photos, each with the card the buyer received.
  * @summary List Review Photos
  */
+export const listReviewPhotosResponsePackagedDefault = false;
+
 export const ListReviewPhotosResponseItem = zod.object({
   "id": zod.string(),
   "image_url": zod.string(),
@@ -168,6 +170,7 @@ export const ListReviewPhotosResponseItem = zod.object({
 }).describe('The card the buyer received'),
   "sibling_in_base": zod.boolean().describe('Whether a card of the same product group is in the test base'),
   "scene": zod.union([zod.enum(['one_toy', 'several_toys', 'no_toy']),zod.null()]).describe('What the photo shows, as two labelers saw it; None if unlabelled'),
+  "packaged": zod.boolean().default(listReviewPhotosResponsePackagedDefault).describe('The labelers saw the toy in its packaging'),
   "outcome": zod.union([zod.enum(['exact', 'ambiguous_hit', 'wrong', 'missed', 'rejected', 'false_match']).describe('How one answer compares with the truth.'),zod.null()]).describe('How the evaluation judged its answer; None before it ran')
 }).describe('A buyer\'s photo from a Wildberries review; never part of the test base.')
 export const ListReviewPhotosResponse = zod.array(ListReviewPhotosResponseItem)
@@ -232,6 +235,7 @@ export const SearchReviewPhotoParams = zod.object({
   "photo_id": zod.string()
 })
 
+export const searchReviewPhotoResponsePhotoPackagedDefault = false;
 export const searchReviewPhotoResponseAnswerMatchesItemCheckedDefault = false;
 export const searchReviewPhotoResponseAnswerNearestOneCheckedDefault = false;
 export const searchReviewPhotoResponseAnswerOthersItemMatchesItemCheckedDefault = false;
@@ -252,6 +256,7 @@ export const SearchReviewPhotoResponse = zod.object({
 }).describe('The card the buyer received'),
   "sibling_in_base": zod.boolean().describe('Whether a card of the same product group is in the test base'),
   "scene": zod.union([zod.enum(['one_toy', 'several_toys', 'no_toy']),zod.null()]).describe('What the photo shows, as two labelers saw it; None if unlabelled'),
+  "packaged": zod.boolean().default(searchReviewPhotoResponsePhotoPackagedDefault).describe('The labelers saw the toy in its packaging'),
   "outcome": zod.union([zod.enum(['exact', 'ambiguous_hit', 'wrong', 'missed', 'rejected', 'false_match']).describe('How one answer compares with the truth.'),zod.null()]).describe('How the evaluation judged its answer; None before it ran')
 }).describe('A buyer\'s photo from a Wildberries review; never part of the test base.'),
   "answer": zod.object({

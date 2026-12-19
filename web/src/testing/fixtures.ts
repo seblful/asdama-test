@@ -50,6 +50,7 @@ export function makePhoto(overrides: Partial<ReviewPhoto> = {}): ReviewPhoto {
     truth: makeCard(),
     sibling_in_base: false,
     scene: "one_toy",
+    packaged: false,
     outcome: "exact",
     ...overrides,
   };

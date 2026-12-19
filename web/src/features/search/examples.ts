@@ -46,8 +46,13 @@ const KINDS: readonly Kind[] = [
   },
   {
     title: "Не гадает",
-    text: "Игрушку не рассмотреть — просит переснять, а не гадает",
-    fits: (photo) => photo.scene === "no_toy" && photo.outcome === "rejected",
+    text: "Игрушка в упаковке — просит переснять, а не гадает",
+    // In packaging: a labelled photo with no toy can also be of something else
+    // altogether, which is no example of a toy that cannot be made out.
+    fits: (photo) =>
+      photo.scene === "no_toy" &&
+      photo.packaged === true &&
+      photo.outcome === "rejected",
   },
 ];
 

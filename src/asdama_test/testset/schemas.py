@@ -23,6 +23,9 @@ class ReviewPhoto(BaseModel):
     scene: Scene | None = Field(
         description="What the photo shows, as two labelers saw it; None if unlabelled"
     )
+    packaged: bool = Field(
+        default=False, description="The labelers saw the toy in its packaging"
+    )
     outcome: Outcome | None = Field(
         description="How the evaluation judged its answer; None before it ran"
     )

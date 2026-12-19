@@ -829,6 +829,12 @@
             "title": "Scene",
             "description": "What the photo shows, as two labelers saw it; None if unlabelled"
           },
+          "packaged": {
+            "type": "boolean",
+            "title": "Packaged",
+            "description": "The labelers saw the toy in its packaging",
+            "default": false
+          },
           "outcome": {
             "anyOf": [
               {

@@ -124,6 +124,7 @@ class HeldOutPhotos:
             truth=self.catalog.card(query.nm_id),
             sibling_in_base=query.sibling_in_base,
             scene=_scene(self.labels.get(query.photo)),
+            packaged=_packaged(self.labels.get(query.photo)),
             outcome=self.outcomes.get(query.photo),
         )
 
@@ -135,6 +136,11 @@ def _scene(label: PhotoLabel | None) -> Scene | None:
     if label.verdict == "unusable":
         return "no_toy"
     return "several_toys" if label.other_toys else "one_toy"
+
+
+def _packaged(label: PhotoLabel | None) -> bool:
+    """Return whether the labelers saw the toy in its packaging."""
+    return label is not None and label.packaged
 
 
 def _decision(answer: SearchAnswer) -> Decision:

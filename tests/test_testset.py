@@ -48,6 +48,9 @@ def test_photo_of_an_unlisted_variant_is_held_out(evaluated: DataLayout) -> None
     truths = {photo["truth"]["nm_id"]: photo["truth"] for photo in response.json()}
     assert truths[99]["title"] == "Снятая фигурка"
     assert truths[99]["in_base"] is False
+    blanks = [p for p in response.json() if p["truth"]["nm_id"] == 99]
+    assert [(p["scene"], p["packaged"]) for p in blanks] == [("no_toy", True)]
+    assert not any(p["packaged"] for p in response.json() if p["truth"]["nm_id"] != 99)
 
 
 def test_held_out_photo_image_is_the_review_photo(evaluated: DataLayout) -> None:

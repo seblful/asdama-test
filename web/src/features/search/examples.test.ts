@@ -22,7 +22,12 @@ const PHOTOS = [
   }),
   makePhoto({ id: "among", scene: "several_toys", outcome: "exact" }),
   makePhoto({ id: "blank-shown", scene: "no_toy", outcome: "false_match" }),
-  makePhoto({ id: "blank", scene: "no_toy", outcome: "rejected" }),
+  makePhoto({
+    id: "blank",
+    scene: "no_toy",
+    packaged: true,
+    outcome: "rejected",
+  }),
 ];
 
 test("picks the first right answer of each kind, in the task's order", () => {
@@ -55,4 +60,24 @@ test("an unlabelled photo counts as one toy", () => {
 
 test("no photos, no examples", () => {
   expect(pickExamples([])).toEqual([]);
+});
+
+test("a toy that cannot be made out is shown by a photo of it in packaging", () => {
+  const elsewhere = makePhoto({
+    id: "sign",
+    scene: "no_toy",
+    outcome: "rejected",
+  });
+  const parcel = makePhoto({
+    id: "parcel",
+    scene: "no_toy",
+    packaged: true,
+    outcome: "rejected",
+  });
+
+  const titles = (photos: ReturnType<typeof makePhoto>[]) =>
+    pickExamples(photos).map((example) => [example.title, example.photo.id]);
+
+  expect(titles([elsewhere])).toEqual([]);
+  expect(titles([elsewhere, parcel])).toEqual([["Не гадает", "parcel"]]);
 });
