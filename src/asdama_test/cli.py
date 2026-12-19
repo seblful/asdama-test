@@ -47,7 +47,7 @@ from asdama_test.ozon import collect_ozon as collect_ozon_photos
 from asdama_test.preview import side_by_side
 from asdama_test.search import CardChecker, PhotoVerdict, Searcher, SearchResult
 from asdama_test.settings import Settings
-from asdama_test.split import Split, make_split, read_same_products
+from asdama_test.split import Split, make_split, read_same_products, with_in_base
 
 if TYPE_CHECKING:
     from asdama_test.training_set import SharedPictures, Source
@@ -433,6 +433,10 @@ def _box(values: Sequence[int]) -> Box:
 def split(
     base_size: Annotated[int, typer.Option(help="Cards in the test base.")] = 150,
     seed: Annotated[int, typer.Option(help="Seed of the random sample.")] = 0,
+    into_base: Annotated[
+        list[int] | None,
+        typer.Option(help="A card to put into the base beside its variants."),
+    ] = None,
 ) -> None:
     """Sample the test base and label the query photos."""
     settings = configure()
@@ -440,6 +444,8 @@ def split(
     cards = read_jsonl(layout.cards, Card)
     reviews = read_jsonl(layout.reviews, Review)
     sampled = make_split(cards, reviews, layout, base_size=base_size, seed=seed)
+    if into_base:
+        sampled = with_in_base(sampled, cards, into_base)
     sampled.save(layout.split)
 
     base = [card for card in cards if card.nm_id in set(sampled.base)]

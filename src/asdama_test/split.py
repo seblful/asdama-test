@@ -101,6 +101,38 @@ class Split(BaseModel):
         return self.model_copy(update={"queries": tuple(queries)})
 
 
+def with_in_base(split: Split, cards: Sequence[Card], added: Collection[int]) -> Split:
+    """Move cards into the base, so its photos test telling them from their variants.
+
+    The base keeps its size: as many cards without buyer photos leave it, picked
+    from the split's seed, so no query is lost. Which photos are to find, and which
+    have a variant in the base, is worked out again.
+
+    Args:
+        split: The split to change.
+        cards: The whole catalog.
+        added: The cards to put into the base.
+    """
+    group = {card.nm_id: card.imt_id for card in cards}
+    queried = {query.nm_id for query in split.queries}
+    new = sorted(set(added) - set(split.base))
+    spare = sorted(set(split.base) - queried)
+    leaving = set(random.Random(split.seed).sample(spare, len(new)))
+    base = (set(split.base) - leaving) | set(new)
+    groups_in_base = {group[nm_id] for nm_id in base}
+    queries = tuple(
+        query.model_copy(
+            update={
+                "in_base": query.nm_id in base,
+                "sibling_in_base": query.nm_id not in base
+                and group[query.nm_id] in groups_in_base,
+            }
+        )
+        for query in split.queries
+    )
+    return split.model_copy(update={"base": tuple(sorted(base)), "queries": queries})
+
+
 def read_same_products(path: Path) -> list[list[int]]:
     """Read the groups of cards that sell one product; none without the file.
 

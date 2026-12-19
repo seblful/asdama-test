@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from asdama_test.dataset import Card, DataLayout, Review
-from asdama_test.split import Split, make_split, read_same_products
+from asdama_test.split import Split, make_split, read_same_products, with_in_base
 from tests.fakes import make_card, make_review, palette, write_dataset
 
 
@@ -121,3 +121,23 @@ def test_same_products_are_none_without_their_file(tmp_path: Path) -> None:
     path.write_text("[[1, 2]]", encoding="utf-8")
 
     assert read_same_products(path) == [[1, 2]]
+
+
+def test_cards_moved_into_the_base_keep_its_size_and_every_query(
+    dataset: tuple[list[Card], list[Review], DataLayout],
+) -> None:
+    """A moved card's photos become ones to find; a card without photos leaves."""
+    cards, reviews, layout = dataset
+    split = make_split(cards, reviews, layout, base_size=20, seed=1)
+    outside = next(q.nm_id for q in split.queries if not q.in_base)
+
+    moved = with_in_base(split, cards, [outside])
+
+    assert len(moved.base) == len(split.base)
+    assert outside in moved.base
+    assert set(split.base) - set(moved.base) <= set(split.base) - {
+        q.nm_id for q in split.queries
+    }
+    assert [q.photo for q in moved.queries] == [q.photo for q in split.queries]
+    assert all(q.in_base == (q.nm_id in moved.base) for q in moved.queries)
+    assert with_in_base(split, cards, [outside]) == moved
