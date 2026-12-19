@@ -109,7 +109,7 @@ test("a photo without a toy says so and shows no card", () => {
   );
 
   expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
-    "Игрушек на фото не найдено",
+    "Игрушку на фото не найти",
   );
   expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
 });

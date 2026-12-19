@@ -31,10 +31,12 @@ export const VERDICTS: Record<
     hint: "Она в упаковке, далеко или кадр нечёткий. Сфотографируйте игрушку без упаковки и крупнее.",
     tone: "warning",
   },
+  // Said when the detector boxed nothing, which a toy filling the frame or seen
+  // too close gets as well as a photo with no toy: so no claim that none is there.
   no_toy: {
-    title: "Игрушек на фото не найдено",
-    short: "Нет игрушки",
-    hint: "На фото не видно игрушки, и всё фото не похоже ни на одну карточку.",
+    title: "Игрушку на фото не найти",
+    short: "Не найти",
+    hint: "Программа не выделила на фото игрушку, а фото целиком не похоже ни на одну карточку. Сфотографируйте игрушку целиком.",
     tone: "neutral",
   },
 };

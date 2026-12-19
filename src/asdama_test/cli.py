@@ -69,7 +69,7 @@ _VERDICTS = {
         "[bold yellow]Игрушку не рассмотреть: она в упаковке, далеко или кадр "
         "нечёткий. Сфотографируйте её без упаковки и крупнее[/]"
     ),
-    PhotoVerdict.NO_TOY: "[bold red]Игрушек на фото не найдено[/]",
+    PhotoVerdict.NO_TOY: "[bold red]Игрушку на фото не найти[/]",
 }
 # The evaluation's report on the test photos as the search alone answers them.
 _SEARCH_ONLY = "test (search only)"
