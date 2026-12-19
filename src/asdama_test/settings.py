@@ -73,13 +73,13 @@ class MatchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     accept: float = Field(
-        default=0.2045,
+        default=0.2022,
         ge=-4,
         le=4,
         description="Lowest best-card score (CSLS-corrected) counted as found",
     )
     margin: float = Field(
-        default=0.095,
+        default=0.085,
         ge=0,
         le=2,
         description="Lead over the runner-up that makes a match exact",
@@ -115,13 +115,13 @@ class CheckSettings(BaseModel):
         description="Seconds to wait for Gemini before answering from the search alone",
     )
     accept: float = Field(
-        default=0.9743,
+        default=0.8864,
         ge=0,
         le=1,
         description="Lowest chance that the best checked card is the photo's product",
     )
     margin: float = Field(
-        default=0.1,
+        default=0.5,
         ge=0,
         le=1,
         description="Lead over the runner-up's chance that makes a match exact",

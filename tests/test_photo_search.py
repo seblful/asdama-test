@@ -189,7 +189,7 @@ def test_checked_answer_shows_the_checkers_chance(evaluated: DataLayout) -> None
         {**answer["matches"][0], "score": 0.99, "checked": True},
     ]
     assert answer["matches"][0]["card"]["nm_id"] == nm_id
-    assert (answer["check_accept"], answer["check_margin"]) == (0.9743, 0.1)
+    assert (answer["check_accept"], answer["check_margin"]) == (0.8864, 0.5)
 
 
 def test_shortlist_shows_each_step_behind_the_answer(evaluated: DataLayout) -> None:
