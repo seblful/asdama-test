@@ -44,6 +44,9 @@ _AMBIGUOUS_CREDIT: Final = 0.5
 _MARGINS: Final = np.round(np.arange(0, 0.101, 0.005), 3)
 # About one photo's worth of balanced score on a calibration part of ~180 photos.
 _TOLERANCE: Final = 0.01
+# Bootstrap samples that choose the cut-off on the checker's chances, which jumps
+# between 0.85 and 0.97 from one sample of calibration photos to the next.
+CHECK_RESAMPLES: Final = 100
 
 
 class Outcome(StrEnum):
@@ -165,9 +168,19 @@ def report(ranked: Sequence[RankedQuery], thresholds: Thresholds) -> Report:
 
 
 def calibrate(
-    ranked: Sequence[RankedQuery], base: Thresholds | None = None
+    ranked: Sequence[RankedQuery],
+    base: Thresholds | None = None,
+    *,
+    resamples: int = 0,
+    seed: int = 0,
 ) -> Thresholds:
     """Return the thresholds that answer the calibration photos best.
+
+    With `resamples`, the acceptance level is the median of those chosen on that many
+    bootstrap samples of the photos, the margin staying the one the whole sample
+    chose. One sample of ~150 photos can put the level anywhere on a wide plateau, a
+    few photos deciding which end; the median of the resampled choices sits where
+    most samples agree.
 
     Acceptance levels are tried halfway between the queries' best scores, which
     covers every distinct decision the data allows while keeping clear of the
@@ -180,7 +193,33 @@ def calibrate(
         ranked: The calibration queries with their rankings.
         base: The search's thresholds, already calibrated; given, only the
             thresholds on the checked chances are tuned, from the checked queries.
+        resamples: How many bootstrap samples choose the acceptance level; none
+            keeps the whole sample's choice.
+        seed: Makes the resampling reproducible.
     """
+    chosen = _calibrate_once(ranked, base, [float(m) for m in _MARGINS])
+    if not resamples or not ranked:
+        return chosen
+    margin = _own(chosen, base).margin
+    rng = np.random.default_rng(seed)
+    accepts = [
+        _own(
+            _calibrate_once(
+                [ranked[i] for i in rng.integers(0, len(ranked), len(ranked))],
+                base,
+                (margin,),
+            ),
+            base,
+        ).accept
+        for _ in range(resamples)
+    ]
+    return _tuned(round(float(np.median(accepts)), 4), margin, base)
+
+
+def _calibrate_once(
+    ranked: Sequence[RankedQuery], base: Thresholds | None, margins: Sequence[float]
+) -> Thresholds:
+    """Return the thresholds that answer these photos best, of the margins given."""
     tops = np.unique(
         [
             r.ranking[0].score
@@ -190,7 +229,7 @@ def calibrate(
     )
     accepts = np.convolve(tops, [0.5, 0.5], mode="valid") if len(tops) > 1 else tops
     grid = [
-        _tuned(round(float(a), 4), float(m), base) for a in accepts for m in _MARGINS
+        _tuned(round(float(a), 4), float(m), base) for a in accepts for m in margins
     ]
     scores = [report(ranked, thresholds).score for thresholds in grid]
     good = [
@@ -447,7 +486,7 @@ def evaluate_split(
         check_queries(searcher, root, part)
         for part in (calibration, test, no_toy, crowded)
     )
-    thresholds = calibrate(calibration, base=thresholds)
+    thresholds = calibrate(calibration, base=thresholds, resamples=CHECK_RESAMPLES)
     return Evaluation(calibration, test, thresholds, no_toy, crowded, searched)
 
 

@@ -143,6 +143,24 @@ def test_calibrate_tunes_the_checked_thresholds_on_top_of_the_search() -> None:
     assert report(queries, thresholds).score == 1.0
 
 
+def test_resampled_calibration_takes_the_level_most_samples_agree_on() -> None:
+    """One stray photo can pull the whole-sample choice; the resampled median not."""
+    queries = [ranked(nm, (0.9, 0.3), in_base=True) for nm in range(1, 21)]
+    queries += [ranked(nm, (0.4, 0.3), in_base=False) for nm in range(21, 41)]
+    # A photo outside the base that scores like the ones in it, and one inside it
+    # that scores like the strangers: alone they decide where the plateau ends.
+    queries += [ranked(41, (0.85, 0.3), in_base=False)]
+    queries += [ranked(42, (0.45, 0.3), in_base=True)]
+
+    once = calibrate(queries)
+    resampled = calibrate(queries, resamples=50, seed=1)
+
+    assert resampled.margin == once.margin
+    assert 0.4 < resampled.accept < 0.9
+    assert report(queries, resampled).score >= report(queries, once).score - 0.05
+    assert calibrate(queries, resamples=50, seed=1) == resampled
+
+
 def test_calibrate_prefers_a_checked_margin_when_it_costs_nothing() -> None:
     """The margin tie-break looks at the checked thresholds, not the fixed ones."""
     queries = [

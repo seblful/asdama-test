@@ -20,6 +20,7 @@ and when it cannot answer, the search's own ranking stands.
 
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
@@ -60,8 +61,15 @@ class CardChecker(Protocol):
         """Name the model and the questions, which together decide the answers."""
         ...
 
-    def check(self, photo: Image.Image, nm_ids: Sequence[int]) -> tuple[float, ...]:
+    def check(
+        self, photo: Image.Image, nm_ids: Sequence[int], boxes: Sequence[Box] = ()
+    ) -> tuple[float, ...]:
         """Return the chance, from 0 to 1, that the photo's toy is each card's product.
+
+        Args:
+            photo: The buyer's photo.
+            nm_ids: The cards to judge, best first.
+            boxes: The toys the detector saw, for a checker that looks at each.
 
         Raises:
             CheckFailedError: The checker could not answer.
@@ -404,7 +412,7 @@ class Searcher:
             return ranked
         nm_ids = [c.nm_id for c in ranked.main.ranking[:CHECKED_CARDS]]
         try:
-            chances = self.checker.check(photo, nm_ids)
+            chances = self.checker.check(photo, nm_ids, ranked.boxes)
         except CheckFailedError as error:
             log.warning("card check failed, the search answers alone", error=str(error))
             return ranked
@@ -424,7 +432,12 @@ class Searcher:
             )
 
     def search(
-        self, photo: Image.Image, thresholds: Thresholds, *, check: bool = True
+        self,
+        photo: Image.Image,
+        thresholds: Thresholds,
+        *,
+        check: bool = True,
+        gpu: AbstractContextManager[object] | None = None,
     ) -> SearchResult:
         """Return what the photo shows: its toys and the cards they match.
 
@@ -432,8 +445,11 @@ class Searcher:
             photo: The photo to search.
             thresholds: Where a match starts, for scores and for checked chances.
             check: Let the checker rescore the best cards; off only to warm up.
+            gpu: Held while the models run, and released before the checker is
+                asked, so one search waiting on Gemini does not hold up the next.
         """
-        ranked = self.rank_encoded(self.encoder.encode_image(photo))
+        with gpu or nullcontext():
+            ranked = self.rank_encoded(self.encoder.encode_image(photo))
         rescored = self.check(photo, ranked) if check else ranked
         return replace(
             answer(rescored, thresholds), shortlist=shortlist(ranked, rescored)

@@ -50,7 +50,9 @@ class ChoosyChecker:
         self.fails = fails
         self.asked: list[tuple[int, ...]] = []
 
-    def check(self, photo: Image.Image, nm_ids: Sequence[int]) -> tuple[float, ...]:
+    def check(
+        self, photo: Image.Image, nm_ids: Sequence[int], boxes: Sequence[Box] = ()
+    ) -> tuple[float, ...]:
         """Return the looked-up chance of each card, or fail if told to."""
         self.asked.append(tuple(nm_ids))
         if self.fails:
@@ -66,7 +68,9 @@ class FirstCardChecker:
     def __init__(self) -> None:
         self.asked: list[tuple[int, ...]] = []
 
-    def check(self, photo: Image.Image, nm_ids: Sequence[int]) -> tuple[float, ...]:
+    def check(
+        self, photo: Image.Image, nm_ids: Sequence[int], boxes: Sequence[Box] = ()
+    ) -> tuple[float, ...]:
         """Return a high chance for the first card and a low one for the others."""
         self.asked.append(tuple(nm_ids))
         return (0.95, *(0.05 for _ in nm_ids[1:]))

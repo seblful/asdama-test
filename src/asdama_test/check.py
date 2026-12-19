@@ -3,10 +3,15 @@
 The search ranks cards by how alike their seller pictures and the photo look, and one
 similarity cannot tell a toy from its near-identical variants (another colour, foil
 legs instead of plastic ones, another set of poses), nor a grey 3D print from the
-glossy render of the same toy. A decision model looks at the buyer's photo beside two
-pictures of each of the best cards and answers, for each card, the calibrated chance
-that it is the buyer's product. It writes no text: each field of the agent's output
-type is a question, and a `float` field from 0 to 1 is answered with the chance itself.
+glossy render of the same toy. A decision model looks at the buyer's photo beside four
+pictures of each of the best cards and picks the one card that is the buyer's product,
+or none. It writes no text: the agent's output type is one pick-one question, answered
+with a probability for each option, so the cards compete with each other the way
+near-identical variants have to be told apart.
+
+On a photo of several toys the detector's boxes are drawn on the photo, numbered, and
+the question becomes whether any of those toys is a card's product: the buyer's own
+toy need not be the one the photo is mostly about.
 """
 
 import asyncio
@@ -19,7 +24,7 @@ import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Final, Literal
 
 # On its first agent run Pydantic AI prints a banner and checks online for a newer
 # version; neither belongs in a server, so both are off unless set otherwise.
@@ -28,7 +33,7 @@ os.environ.setdefault("PYDANTIC_AI_NO_VERSION_CHECK", "1")
 
 import httpx2
 from google.genai.types import HttpRetryOptions
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field, create_model
 from pydantic_ai import Agent, BinaryContent
 from pydantic_ai.exceptions import AgentRunError, UserError
@@ -37,7 +42,7 @@ from pydantic_ai.models.google_decisions import GoogleDecisionsModel
 from pydantic_ai.providers.google import GoogleProvider
 
 from asdama_test.dataset import Card, DataLayout
-from asdama_test.images import load_image
+from asdama_test.images import Box, load_image
 from asdama_test.logging import get_logger
 from asdama_test.search import (
     CHECKED_CARDS,
@@ -49,23 +54,39 @@ from asdama_test.settings import CheckSettings
 log = get_logger(__name__)
 
 INSTRUCTIONS: Final = (
-    "A buyer photographed a toy from a shop that sells 3D-printed plastic toys, and a "
-    "search engine picked candidate product cards for it. Seller pictures are glossy "
-    "renders: a real print can differ in shade and gloss, can be printed in a single "
-    "grey or another colour, and is sometimes painted by the buyer, so shape, parts, "
-    "pose and pattern are the strongest evidence. Many cards are near-identical "
-    "variants of one character: another colour, foil instead of plastic parts, other "
-    "poses in a set, a mini size. Count a card as the buyer's product only when the "
-    "visible details fit it. If the photo shows several toys, judge the main toy, the "
-    "one the photo is mostly about. A toy in packaging, too far or too blurry to make "
-    "out, or no toy at all, is no card's product."
+    "A buyer photographed a toy from a shop that sells 3D-printed plastic toys, and "
+    "a search engine picked the candidate product cards that look most like it. "
+    "They are often near-identical variants of one character: another colour, foil "
+    "instead of plastic parts, other poses in a set, a mini size. Compare the "
+    "candidates with each other and with the photo, and pick the one card whose "
+    "product the toy is. Seller pictures are glossy renders, so a real print can look "
+    "less shiny and its detail softer, but it keeps the colours of the variant that "
+    "was bought: when candidates differ in colour, the toy's colour decides between "
+    "them. Shape, parts, pose and pattern must fit as well. Pick none when no card "
+    "fits, and when the toy is in packaging, too far or too blurry to make out, or "
+    "there is no toy at all."
 )
-# Two pictures per card: the second is often the only one that is not an infographic.
-CARD_PICTURES: Final = 2
+# Said on a photo of one toy, or when the detector saw no more than one.
+ONE_TOY: Final = (
+    "If the photo shows several toys, judge the one the photo is mostly about."
+)
+# Said when the detector saw several toys; their boxes are drawn on the photo.
+SEVERAL_TOYS: Final = (
+    "The photo shows several toys, outlined in numbered boxes. The buyer's toy may be "
+    "any of them, not only the biggest: pick the card whose product is one of the "
+    "outlined toys."
+)
+NONE: Final = "none"
+# Four pictures per card: the first two are mostly infographics, the rest show the toy
+# from other sides.
+CARD_PICTURES: Final = 4
 # Big enough for the model to see parts and colours, small enough to keep a request
-# near 8,500 tokens.
+# within the free tier's tokens a minute.
 _PHOTO_SIDE: Final = 1024
 _PICTURE_SIDE: Final = 512
+# The photo keeps the full detail; at medium resolution a card picture costs about half
+# the tokens, which keeps four pictures a card near the 8,500 tokens of two.
+_CARD_RESOLUTION: Final = {"media_resolution": {"level": "MEDIA_RESOLUTION_MEDIUM"}}
 _LETTERS: Final = string.ascii_uppercase[:CHECKED_CARDS]
 
 
@@ -84,25 +105,41 @@ class CardEvidence:
         return cls(card.title, card.color or "", pictures)
 
 
-def verdict_type(count: int) -> type[BaseModel]:
-    """Return the output type that asks, card by card, whether it is the product."""
-    fields: dict[str, Any] = {
-        f"card_{letter.lower()}": (
-            float,
-            Field(
-                ge=0,
-                le=1,
-                description=f"Is the buyer's main toy exactly card {letter}'s product, "
-                f"its visible details fitting card {letter}?",
-            ),
-        )
-        for letter in _LETTERS[:count]
-    }
+def pick_type(count: int, *, several: bool = False) -> type[BaseModel]:
+    """Return the output type that asks which of `count` cards is the product, if any.
+
+    Args:
+        count: How many cards are offered, lettered from A.
+        several: The photo shows several outlined toys, any of which may be the one.
+    """
+    options = (*_LETTERS[:count], NONE)
+    toy = "one of the outlined toys" if several else "the buyer's toy"
     return create_model(
-        f"CardVerdict{count}",
-        __doc__="Which candidate cards are the product in the buyer's photo.",
-        **fields,
+        f"CardPick{count}{'Several' if several else ''}",
+        __doc__="Which candidate card is the product in the buyer's photo.",
+        product=(
+            Literal[options],  # ty: ignore[invalid-type-form]
+            Field(
+                description=f"Which card's product is {toy} exactly, its visible "
+                f"details fitting that card: the card's letter, or {NONE}."
+            ),
+        ),
     )
+
+
+def outlined(photo: Image.Image, boxes: Sequence[Box]) -> Image.Image:
+    """Return a copy of the photo with each toy's box drawn on it and numbered."""
+    marked = photo.convert("RGB")
+    draw = ImageDraw.Draw(marked)
+    width = max(3, round(max(marked.size) / 200))
+    font = ImageFont.load_default(size=max(16, round(max(marked.size) / 25)))
+    for number, (x0, y0, x1, y1) in enumerate(boxes, 1):
+        draw.rectangle((x0, y0, x1, y1), outline=(255, 0, 255), width=width)
+        label = str(number)
+        left, top, right, bottom = draw.textbbox((x0, y0), label, font=font)
+        draw.rectangle((left - 4, top - 4, right + 4, bottom + 4), fill=(255, 0, 255))
+        draw.text((x0, y0), label, fill=(255, 255, 255), font=font)
+    return marked
 
 
 def prompt(
@@ -118,7 +155,9 @@ def prompt(
         first = len(images) + 1
         images.extend(
             BinaryContent(
-                _jpeg(load_image(path), _PICTURE_SIDE), media_type="image/jpeg"
+                _jpeg(load_image(path), _PICTURE_SIDE),
+                media_type="image/jpeg",
+                vendor_metadata=_CARD_RESOLUTION,
             )
             for path in card.pictures
         )
@@ -150,16 +189,26 @@ class GeminiChecker:
         self._cards = cards
         self._timeout = timeout
         self._agents = {
-            count: Agent(
+            (count, several): Agent(
                 model,
-                output_type=verdict_type(count),
-                instructions=INSTRUCTIONS,
+                output_type=pick_type(count, several=several),
+                instructions=f"{INSTRUCTIONS} {SEVERAL_TOYS if several else ONE_TOY}",
                 name="card_checker",
             )
             for count in range(1, len(_LETTERS) + 1)
+            for several in (False, True)
         }
-        questions = json.dumps(verdict_type(len(_LETTERS)).model_json_schema())
-        digest = hashlib.sha256(f"{INSTRUCTIONS}{questions}".encode()).hexdigest()
+        questions = json.dumps(
+            [
+                pick_type(len(_LETTERS), several=s).model_json_schema()
+                for s in (False, True)
+            ]
+        )
+        said = (
+            f"{INSTRUCTIONS}{ONE_TOY}{SEVERAL_TOYS}"
+            f"{CARD_PICTURES}{_PICTURE_SIDE}{_CARD_RESOLUTION}"
+        )
+        digest = hashlib.sha256(f"{said}{questions}".encode()).hexdigest()
         self._fingerprint = f"{model.system}:{model.model_name}:{digest[:12]}"
         self._loop = asyncio.new_event_loop()
         threading.Thread(
@@ -171,15 +220,24 @@ class GeminiChecker:
         """Name the model and the questions, which together decide the answers."""
         return self._fingerprint
 
-    def check(self, photo: Image.Image, nm_ids: Sequence[int]) -> tuple[float, ...]:
+    def check(
+        self, photo: Image.Image, nm_ids: Sequence[int], boxes: Sequence[Box] = ()
+    ) -> tuple[float, ...]:
         """Return the chance that the photo's toy is each card's product.
+
+        Args:
+            photo: The buyer's photo.
+            nm_ids: The cards to choose from, best first.
+            boxes: The toys the detector saw; two or more are drawn on the photo.
 
         Raises:
             CheckFailedError: The model did not answer in time, or not at all.
         """
         evidence = [self._cards[nm_id] for nm_id in nm_ids]
+        several = len(boxes) >= 2
+        shown = outlined(photo, boxes) if several else photo
         future = asyncio.run_coroutine_threadsafe(
-            self._ask(photo, evidence), self._loop
+            self._ask(shown, evidence, several=several), self._loop
         )
         try:
             return future.result(self._timeout)
@@ -191,14 +249,18 @@ class GeminiChecker:
             raise CheckFailedError(str(error)) from error
 
     async def _ask(
-        self, photo: Image.Image, cards: Sequence[CardEvidence]
+        self, photo: Image.Image, cards: Sequence[CardEvidence], *, several: bool
     ) -> tuple[float, ...]:
-        result = await self._agents[len(cards)].run(prompt(photo, cards))
-        output = result.output
-        return tuple(
-            float(getattr(output, f"card_{letter.lower()}"))
-            for letter in _LETTERS[: len(cards)]
-        )
+        agent = self._agents[len(cards), several]
+        result = await agent.run(prompt(photo, cards))
+        letters = _LETTERS[: len(cards)]
+        details = result.response.provider_details or {}
+        chances = details.get("probabilities", {}).get("product")
+        if not isinstance(chances, dict):
+            # A model that only names its pick, as test models do, is sure of it.
+            picked = getattr(result.output, "product", NONE)
+            return tuple(1.0 if letter == picked else 0.0 for letter in letters)
+        return tuple(float(chances.get(letter, 0.0)) for letter in letters)
 
 
 class CachedChecker:
@@ -228,14 +290,18 @@ class CachedChecker:
         """Name the model and the questions of the remembered checker."""
         return self._checker.fingerprint
 
-    def check(self, photo: Image.Image, nm_ids: Sequence[int]) -> tuple[float, ...]:
+    def check(
+        self, photo: Image.Image, nm_ids: Sequence[int], boxes: Sequence[Box] = ()
+    ) -> tuple[float, ...]:
         """Return the remembered answer, or ask the checker and remember it."""
         pixels = hashlib.sha256(photo.convert("RGB").tobytes()).hexdigest()
         key = f"{self.fingerprint}|{pixels}|{','.join(map(str, nm_ids))}"
+        if len(boxes) >= 2:
+            key += "|" + ";".join(",".join(map(str, box)) for box in boxes)
         with self._lock:
             if key in self._answers:
                 return self._answers[key]
-        chances = self._checker.check(photo, nm_ids)
+        chances = self._checker.check(photo, nm_ids, boxes)
         with self._lock:
             self._answers[key] = chances
             self._path.parent.mkdir(parents=True, exist_ok=True)
