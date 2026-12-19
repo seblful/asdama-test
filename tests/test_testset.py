@@ -14,7 +14,9 @@ def test_held_out_photos_carry_their_label_and_outcome(evaluated: DataLayout) ->
     """Each test photo names the card the buyer received and how it was judged."""
     queries = Split.load(evaluated.split).part("test")
     with (evaluated.results / "evaluation.csv").open(encoding="utf-8") as rows:
-        outcomes = {row["photo"]: row["outcome"] for row in csv.DictReader(rows)}
+        answers = list(csv.DictReader(rows))
+    outcomes = {row["photo"]: row["outcome"] for row in answers}
+    toys = {row["photo"]: int(row["toys"]) for row in answers}
 
     with serve(evaluated.root) as client:
         photos = client.get("/api/testset").json()
@@ -25,7 +27,27 @@ def test_held_out_photos_carry_their_label_and_outcome(evaluated: DataLayout) ->
         assert photo["truth"]["in_base"] == query.in_base
         assert photo["sibling_in_base"] == query.sibling_in_base
         assert photo["outcome"] == outcomes[query.photo]
+        assert photo["toys"] == toys[query.photo]
     assert {photo["truth"]["in_base"] for photo in photos} == {True, False}
+
+
+def test_answers_from_an_older_evaluation_have_no_toy_count(
+    evaluated: DataLayout,
+) -> None:
+    """Answers saved before the toy count was recorded read it as unknown."""
+    path = evaluated.results / "evaluation.csv"
+    with path.open(encoding="utf-8", newline="") as rows:
+        answers = list(csv.DictReader(rows))
+    with path.open("w", encoding="utf-8", newline="") as out:
+        writer = csv.DictWriter(out, [k for k in answers[0] if k != "toys"])
+        writer.writeheader()
+        writer.writerows({k: v for k, v in a.items() if k != "toys"} for a in answers)
+
+    with serve(evaluated.root) as client:
+        photos = client.get("/api/testset").json()
+
+    assert {photo["toys"] for photo in photos} == {None}
+    assert all(photo["outcome"] for photo in photos)
 
 
 def test_photo_of_an_unlisted_variant_is_held_out(evaluated: DataLayout) -> None:

@@ -29,6 +29,10 @@ class ReviewPhoto(BaseModel):
     outcome: Outcome | None = Field(
         description="How the evaluation judged its answer; None before it ran"
     )
+    toys: int | None = Field(
+        default=None,
+        description="How many toys the evaluation's detector saw; None if unrecorded",
+    )
 
 
 class EdgeSummary(BaseModel):

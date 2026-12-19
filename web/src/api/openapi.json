@@ -845,6 +845,18 @@
               }
             ],
             "description": "How the evaluation judged its answer; None before it ran"
+          },
+          "toys": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Toys",
+            "description": "How many toys the evaluation's detector saw; None if unrecorded"
           }
         },
         "type": "object",

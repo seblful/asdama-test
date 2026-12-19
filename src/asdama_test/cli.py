@@ -818,6 +818,7 @@ def _write_answers(
                 "verdict",
                 "shown",
                 "outcome",
+                "toys",
             ]
         )
         for r in ranked:
@@ -832,6 +833,7 @@ def _write_answers(
                     result.verdict.value,
                     " ".join(str(c.nm_id) for c in shown),
                     judge_result(r.query, result).value,
+                    len(result.boxes),
                 ]
             )
 

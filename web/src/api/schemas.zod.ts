@@ -171,7 +171,8 @@ export const ListReviewPhotosResponseItem = zod.object({
   "sibling_in_base": zod.boolean().describe('Whether a card of the same product group is in the test base'),
   "scene": zod.union([zod.enum(['one_toy', 'several_toys', 'no_toy']),zod.null()]).describe('What the photo shows, as two labelers saw it; None if unlabelled'),
   "packaged": zod.boolean().default(listReviewPhotosResponsePackagedDefault).describe('The labelers saw the toy in its packaging'),
-  "outcome": zod.union([zod.enum(['exact', 'ambiguous_hit', 'wrong', 'missed', 'rejected', 'false_match']).describe('How one answer compares with the truth.'),zod.null()]).describe('How the evaluation judged its answer; None before it ran')
+  "outcome": zod.union([zod.enum(['exact', 'ambiguous_hit', 'wrong', 'missed', 'rejected', 'false_match']).describe('How one answer compares with the truth.'),zod.null()]).describe('How the evaluation judged its answer; None before it ran'),
+  "toys": zod.union([zod.int(),zod.null()]).optional().describe('How many toys the evaluation\'s detector saw; None if unrecorded')
 }).describe('A buyer\'s photo from a Wildberries review; never part of the test base.')
 export const ListReviewPhotosResponse = zod.array(ListReviewPhotosResponseItem)
 
@@ -257,7 +258,8 @@ export const SearchReviewPhotoResponse = zod.object({
   "sibling_in_base": zod.boolean().describe('Whether a card of the same product group is in the test base'),
   "scene": zod.union([zod.enum(['one_toy', 'several_toys', 'no_toy']),zod.null()]).describe('What the photo shows, as two labelers saw it; None if unlabelled'),
   "packaged": zod.boolean().default(searchReviewPhotoResponsePhotoPackagedDefault).describe('The labelers saw the toy in its packaging'),
-  "outcome": zod.union([zod.enum(['exact', 'ambiguous_hit', 'wrong', 'missed', 'rejected', 'false_match']).describe('How one answer compares with the truth.'),zod.null()]).describe('How the evaluation judged its answer; None before it ran')
+  "outcome": zod.union([zod.enum(['exact', 'ambiguous_hit', 'wrong', 'missed', 'rejected', 'false_match']).describe('How one answer compares with the truth.'),zod.null()]).describe('How the evaluation judged its answer; None before it ran'),
+  "toys": zod.union([zod.int(),zod.null()]).optional().describe('How many toys the evaluation\'s detector saw; None if unrecorded')
 }).describe('A buyer\'s photo from a Wildberries review; never part of the test base.'),
   "answer": zod.object({
   "verdict": zod.enum(['found', 'ambiguous', 'not_found', 'unclear', 'no_toy']).describe('About the main toy; no_toy when the detector saw no toy at all'),

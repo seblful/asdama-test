@@ -3,7 +3,7 @@
 import csv
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Self
 
@@ -50,6 +50,7 @@ class HeldOutPhotos:
         queries: The held-out photos, by id.
         labels: The checked labels of the photos, by path.
         outcomes: How the evaluation judged each photo's answer, by photo path.
+        toys: How many toys the detector saw on each photo, by photo path.
         summary: The evaluation's totals; None before it ran.
         catalog: The cards the photos are labelled with.
         finder: The search the photos are checked against.
@@ -62,6 +63,7 @@ class HeldOutPhotos:
     summary: EvaluationSummary | None
     catalog: Catalog
     finder: PhotoFinder
+    toys: Mapping[str, int] = field(default_factory=dict)
 
     @classmethod
     def load(
@@ -87,6 +89,7 @@ class HeldOutPhotos:
             queries={photo_id(query): query for query in queries},
             labels=labels or {},
             outcomes=_read_outcomes(layout.results / "evaluation.csv"),
+            toys=_read_toys(layout.results / "evaluation.csv"),
             summary=_read_summary(layout.results / "evaluation.json"),
             catalog=catalog,
             finder=finder,
@@ -126,6 +129,7 @@ class HeldOutPhotos:
             scene=_scene(self.labels.get(query.photo)),
             packaged=_packaged(self.labels.get(query.photo)),
             outcome=self.outcomes.get(query.photo),
+            toys=self.toys.get(query.photo),
         )
 
 
@@ -153,6 +157,18 @@ def _decision(answer: SearchAnswer) -> Decision:
 def _shown(verdict: Verdict, matches: Sequence[Match]) -> Decision:
     """Return a toy's answer as a decision on the cards it shows."""
     return Decision(verdict, tuple(Candidate(m.card.nm_id, m.score) for m in matches))
+
+
+def _read_toys(path: Path) -> dict[str, int]:
+    """Read how many toys the evaluation saw on each photo; none in older answers."""
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8", newline="") as rows:
+        return {
+            row["photo"]: int(row["toys"])
+            for row in csv.DictReader(rows)
+            if row.get("toys")
+        }
 
 
 def _read_outcomes(path: Path) -> dict[str, Outcome]:

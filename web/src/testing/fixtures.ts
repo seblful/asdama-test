@@ -52,6 +52,7 @@ export function makePhoto(overrides: Partial<ReviewPhoto> = {}): ReviewPhoto {
     scene: "one_toy",
     packaged: false,
     outcome: "exact",
+    toys: 1,
     ...overrides,
   };
 }

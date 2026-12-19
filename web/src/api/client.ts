@@ -73,6 +73,8 @@ export interface ReviewPhoto {
   packaged?: boolean;
   /** How the evaluation judged its answer; None before it ran */
   outcome: Outcome | null;
+  /** How many toys the evaluation's detector saw; None if unrecorded */
+  toys?: number | null;
 }
 
 /**

@@ -81,3 +81,10 @@ test("a toy that cannot be made out is shown by a photo of it in packaging", () 
   expect(titles([elsewhere])).toEqual([]);
   expect(titles([elsewhere, parcel])).toEqual([["Не гадает", "parcel"]]);
 });
+
+test("a toy found is shown by a photo where only that toy was seen", () => {
+  const split = makePhoto({ id: "split", outcome: "exact", toys: 2 });
+  const clean = makePhoto({ id: "clean", outcome: "exact", toys: 1 });
+
+  expect(pickExamples([split, clean])[0]?.photo.id).toBe("clean");
+});

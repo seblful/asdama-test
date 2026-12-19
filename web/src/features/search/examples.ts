@@ -25,7 +25,10 @@ const KINDS: readonly Kind[] = [
   {
     title: "Находит товар",
     text: "Игрушка из базы — её карточка с названием, артикулом и ссылкой",
-    fits: (photo) => single(photo) && photo.outcome === "exact",
+    // One toy seen: a detector that took part of the toy for a second one would
+    // muddle the example every step of the search is shown on.
+    fits: (photo) =>
+      single(photo) && photo.outcome === "exact" && (photo.toys ?? 1) === 1,
   },
   {
     title: "Предлагает варианты",
