@@ -17,11 +17,13 @@ from asdama_test.split import Query, Split
 from asdama_test.training_set import (
     BANNER_LISTINGS,
     PER_CARD,
+    BoxedPhoto,
     Exclusions,
     Source,
     TrainingPhoto,
     TrainingProduct,
     TrainingSet,
+    boxed_rows,
     detector_parts,
     distinctive,
     drop_reposts,
@@ -448,6 +450,36 @@ def test_reference_leaves_out_the_training_toys() -> None:
     kept = untrained_reference(reference, reviews, CARDS, chosen)
 
     assert kept == ["rev/r1/0.webp"]
+
+
+def test_an_incomplete_crowd_hides_its_unkept_candidates() -> None:
+    """Unkept candidates are hidden, except those over a kept toy or most of it."""
+    row = BoxedPhoto(
+        photo="p.webp",
+        kind="buyer",
+        size=(100, 100),
+        boxes=((0, 0, 30, 30),),
+        complete=False,
+        unchecked=((60, 60, 90, 90), (5, 5, 35, 35), (0, 0, 100, 100)),
+    )
+
+    assert row.ignored() == [(60, 60, 90, 90)]
+    assert row.model_copy(update={"complete": True}).ignored() == []
+
+
+def test_partial_boxes_join_the_detector_rows(tmp_path: Path) -> None:
+    """Incomplete crowd photos are read beside the complete ones."""
+    complete = BoxedPhoto(photo="a.webp", kind="buyer", size=(9, 9), boxes=())
+    partial = complete.model_copy(update={"photo": "b.webp", "complete": False})
+    write_jsonl(tmp_path / "ozon" / "boxes.jsonl", [complete])
+    write_jsonl(tmp_path / "ozon" / "partial_boxes.jsonl", [partial])
+
+    rows = boxed_rows(tmp_path)
+
+    assert [(r.photo, r.complete) for r in rows] == [
+        ("a.webp", True),
+        ("b.webp", False),
+    ]
 
 
 def chosen_photos(*rows: tuple[str, str, int, str]) -> TrainingSet:

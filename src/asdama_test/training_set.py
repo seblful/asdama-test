@@ -689,13 +689,17 @@ def products_by_part(
 
 
 class BoxedPhoto(BaseModel):
-    """A photo with a checked box around every toy on it.
+    """A photo with a checked box around every toy on it, or around some of them.
 
     Args:
         photo: Path relative to the data folder.
         kind: `buyer` for a review photo, `card` for a gallery photo.
         size: Width and height the boxes refer to.
         boxes: One x0, y0, x1, y1 box per toy; none when the photo shows no toy.
+        complete: Whether every toy on the photo has its box; a crowd photo where
+            some toy got no exact box still teaches the boxes it has.
+        unchecked: The candidate boxes the reviewers did not keep on an incomplete
+            photo; a toy without its box is likely among them.
     """
 
     model_config = ConfigDict(frozen=True, extra="ignore")
@@ -704,6 +708,44 @@ class BoxedPhoto(BaseModel):
     kind: Literal["buyer", "card"]
     size: tuple[int, int]
     boxes: tuple[tuple[float, float, float, float], ...]
+    complete: bool = True
+    unchecked: tuple[tuple[float, float, float, float], ...] = ()
+
+    def ignored(self) -> list[tuple[float, float, float, float]]:
+        """Return the areas to hide from the detector, so no toy there counts as none.
+
+        On an incomplete photo every unkept candidate may be a toy without its box.
+        A candidate that would cover a kept toy, or most of the photo, is left as
+        it is: hiding it would hide what the photo does teach.
+        """
+        if self.complete:
+            return []
+        width, height = self.size
+        hidden = []
+        for box in self.unchecked:
+            if _area(box) > _MOST_OF_PHOTO * width * height:
+                continue
+            if any(_overlap(box, kept) > _COVERED * _area(kept) for kept in self.boxes):
+                continue
+            hidden.append(box)
+        return hidden
+
+
+# A candidate this large is a group of toys or the whole photo, not one toy.
+_MOST_OF_PHOTO: Final = 0.5
+# Hiding more of a kept toy than this would take away what it teaches.
+_COVERED: Final = 0.2
+
+
+def _area(box: tuple[float, float, float, float]) -> float:
+    x0, y0, x1, y1 = box
+    return max(0.0, x1 - x0) * max(0.0, y1 - y0)
+
+
+def _overlap(
+    a: tuple[float, float, float, float], b: tuple[float, float, float, float]
+) -> float:
+    return _area((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
 
 
 def boxed_rows(data: Path) -> list[BoxedPhoto]:
@@ -711,13 +753,15 @@ def boxed_rows(data: Path) -> list[BoxedPhoto]:
 
     Args:
         data: The data folder, holding `ozon/boxes.jsonl` and maybe
-            `wildberries/boxes.jsonl`.
+            `wildberries/boxes.jsonl`, and the incomplete crowd photos in
+            `partial_boxes.jsonl` beside them.
     """
     rows: list[BoxedPhoto] = []
     for market in ("ozon", "wildberries"):
-        path = data / market / "boxes.jsonl"
-        if path.exists():
-            rows += read_jsonl(path, BoxedPhoto)
+        for name in ("boxes.jsonl", "partial_boxes.jsonl"):
+            path = data / market / name
+            if path.exists():
+                rows += read_jsonl(path, BoxedPhoto)
     return rows
 
 

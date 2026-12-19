@@ -7,6 +7,8 @@ Run it on a GPU machine from the repository root; Ultralytics is needed only her
         python scripts/train_detector.py
 
 It reads the checked toy boxes, data/ozon/boxes.jsonl and data/wildberries/boxes.jsonl,
+and the crowd photos where only some toys have a checked box (partial_boxes.jsonl
+beside them), with the other candidates painted grey,
 holds out the toys data/splits/training.json holds out, writes a YOLO dataset under
 data/cache/, and exports the trained detector to data/models/yoloe-26s-toy.torchscript,
 which the search loads with plain PyTorch. Only Wildberries photos of the training set
@@ -19,6 +21,7 @@ import os
 import shutil
 from pathlib import Path
 
+from PIL import Image, ImageDraw
 from ultralytics import YOLOE  # ty: ignore[import-not-found]
 from ultralytics.models.yolo.yoloe import (  # ty: ignore[import-not-found]
     YOLOEPETrainer,
@@ -49,7 +52,17 @@ def build_dataset(data: Path, out: Path) -> Path:
         name = row.photo.replace("/", "_")
         image = out / "images" / split / name
         image.parent.mkdir(parents=True, exist_ok=True)
-        os.link(source, image)
+        hidden = row.ignored()
+        if hidden:
+            # The letterbox grey: to the detector an area of it is nothing at all.
+            with Image.open(source) as opened:
+                painted = opened.convert("RGB")
+            draw = ImageDraw.Draw(painted)
+            for box in hidden:
+                draw.rectangle(box, fill=(114, 114, 114))
+            painted.save(image, format="WEBP", quality=95)
+        else:
+            os.link(source, image)
         width, height = row.size
         lines = [
             f"0 {(x0 + x1) / 2 / width:.6f} {(y0 + y1) / 2 / height:.6f} "
